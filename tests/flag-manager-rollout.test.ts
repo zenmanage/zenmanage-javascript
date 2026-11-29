@@ -128,6 +128,28 @@ describe('FlagManager with rollouts', () => {
       expect(flag.asBool()).toBe(false);
     });
 
+    it('should bucket a non-ASCII identifier by its UTF-8 bytes, as the API does', async () => {
+      // abc123 + user-é => bucket 49, so IN at 50% and NOT in at 25%
+      const context = Context.single('user', 'user-\u00e9');
+
+      for (const [percentage, expected] of [
+        [50, true],
+        [25, false],
+      ] as const) {
+        const flagData = buildFlag({
+          key: 'rollout-flag',
+          rollout: buildRollout({ salt: 'abc123', percentage }),
+        });
+        const cache = createCacheWithFlags([flagData]);
+        const apiClient = createMockApiClient();
+        const manager = new FlagManager(apiClient, cache, ruleEngine, 3600, logger);
+
+        const flag = await manager.withContext(context).single('rollout-flag');
+
+        expect(flag.asBool()).toBe(expected);
+      }
+    });
+
     it('should serve fallback when no context identifier is provided', async () => {
       // No identifier => isInBucket returns false => fallback
       const flagData = buildFlag({
