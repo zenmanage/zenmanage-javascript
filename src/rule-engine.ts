@@ -164,7 +164,11 @@ export class RuleEngine {
     // "not_equal" → "notequal", "starts_with" → "startswith", etc.
     const operator = raw.comparer.toLowerCase().replace(/[-_ ]/g, '');
 
-    const value = this.normalizeCdnValues(raw.values ?? []);
+    // A segment keeps an empty list apart from a missing one: only the first is an empty segment.
+    const value =
+      raw.selector === 'segment' && !raw.values?.length
+        ? ((raw.values as string[] | undefined) ?? undefined)
+        : this.normalizeCdnValues(raw.values ?? []);
 
     return { attribute, operator, value };
   }
@@ -197,7 +201,8 @@ export class RuleEngine {
     }
 
     const contextType = context.getType();
-    const matchingTargets = this.toContextTargets(clause.value)
+    const targets = this.toContextTargets(clause.value);
+    const matchingTargets = targets
       .filter((target) => target.type == null || target.type === contextType)
       .map((target) => target.identifier);
 
@@ -206,7 +211,11 @@ export class RuleEngine {
     const matchesMembers =
       clause.attribute === 'segment' ? SEGMENT_COMPARERS.get(clause.operator) : undefined;
     if (matchesMembers !== undefined) {
-      return matchingTargets.includes(identifier) === matchesMembers;
+      // A missing or unreadable member list isn't an empty segment: nothing matches it.
+      return (
+        this.isMemberList(clause.value, targets) &&
+        matchingTargets.includes(identifier) === matchesMembers
+      );
     }
 
     if (matchingTargets.length === 0) {
@@ -231,6 +240,15 @@ export class RuleEngine {
       default:
         return false;
     }
+  }
+
+  /** Whether every entry of a segment rule's value was read as a member. */
+  private isMemberList(clauseValue: RuleCondition['value'], targets: RuleContextTarget[]): boolean {
+    if (clauseValue === undefined) {
+      return false;
+    }
+
+    return targets.length === (Array.isArray(clauseValue) ? clauseValue.length : 1);
   }
 
   private toContextTargets(

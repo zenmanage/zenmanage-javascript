@@ -1269,6 +1269,38 @@ describe('RuleEngine', () => {
       expect(matches(comparer, [{ identifier: 'a', type: 'user' }], context)).toBe(expected);
     });
 
+    const unreadable: Array<[string, Record<string, unknown>]> = [
+      ['missing', {}],
+      ['null', { values: null }],
+      ['a number', { values: 7 }],
+      ['a number entry', { values: [7] }],
+      ['an entry without an identifier', { values: [{ id: 'a' }] }],
+      ['partly unreadable', { values: [{ identifier: 'z', type: 'user' }, {}] }],
+    ];
+
+    describe.each(unreadable)('with a member list that is %s', (_name, condition) => {
+      it.each(['equal', 'in', 'notequal', 'notin'])('never matches (%s)', (comparer) => {
+        const rule = {
+          criteria: { selector: 'segment', comparer, ...condition },
+          value: { value: { boolean: true } },
+        } as unknown as Rule;
+
+        expect(engine.evaluate([rule], new Context('user', undefined, 'a'))).toBeNull();
+      });
+    });
+
+    it.each(['equal', 'in', 'notequal', 'notin'])(
+      'leaves a context rule with an empty value list unmatched (%s)',
+      (comparer) => {
+        const rule = {
+          criteria: { selector: 'context', comparer, values: [] },
+          value: { value: { boolean: true } },
+        } as unknown as Rule;
+
+        expect(engine.evaluate([rule], new Context('user', undefined, 'a'))).toBeNull();
+      }
+    );
+
     it.each(['equal', 'in', 'notequal', 'notin'])(
       'never matches a context without an identifier (%s)',
       (comparer) => {
