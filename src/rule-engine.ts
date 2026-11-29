@@ -14,6 +14,17 @@ interface CdnRuleCondition {
 }
 
 /**
+ * Segment comparers, each with whether it matches the segment's members (true) or everyone
+ * else (false).
+ */
+const SEGMENT_COMPARERS = new Map([
+  ['equal', true],
+  ['in', true],
+  ['notequal', false],
+  ['notin', false],
+]);
+
+/**
  * Rule engine for evaluating flag rules against context
  */
 export class RuleEngine {
@@ -153,7 +164,11 @@ export class RuleEngine {
     // "not_equal" → "notequal", "starts_with" → "startswith", etc.
     const operator = raw.comparer.toLowerCase().replace(/[-_ ]/g, '');
 
-    const value = this.normalizeCdnValues(raw.values ?? []);
+    // A segment keeps an empty list apart from a missing one: only the first is an empty segment.
+    const value =
+      raw.selector === 'segment' && !raw.values?.length
+        ? ((raw.values as string[] | undefined) ?? undefined)
+        : this.normalizeCdnValues(raw.values ?? []);
 
     return { attribute, operator, value };
   }
@@ -185,15 +200,23 @@ export class RuleEngine {
       return false;
     }
 
-    const targets = this.toContextTargets(clause.value);
-    if (targets.length === 0) {
-      return false;
-    }
-
     const contextType = context.getType();
+    const targets = this.toContextTargets(clause.value);
     const matchingTargets = targets
       .filter((target) => target.type == null || target.type === contextType)
       .map((target) => target.identifier);
+
+    // A segment's values are its member list, so every one of them counts. An empty list is
+    // an empty segment, which leaves everyone outside it.
+    const matchesMembers =
+      clause.attribute === 'segment' ? SEGMENT_COMPARERS.get(clause.operator) : undefined;
+    if (matchesMembers !== undefined) {
+      // A missing or unreadable member list isn't an empty segment: nothing matches it.
+      return (
+        this.isMemberList(clause.value, targets) &&
+        matchingTargets.includes(identifier) === matchesMembers
+      );
+    }
 
     if (matchingTargets.length === 0) {
       return false;
@@ -217,6 +240,15 @@ export class RuleEngine {
       default:
         return false;
     }
+  }
+
+  /** Whether every entry of a segment rule's value was read as a member. */
+  private isMemberList(clauseValue: RuleCondition['value'], targets: RuleContextTarget[]): boolean {
+    if (clauseValue === undefined) {
+      return false;
+    }
+
+    return targets.length === (Array.isArray(clauseValue) ? clauseValue.length : 1);
   }
 
   private toContextTargets(

@@ -1205,4 +1205,107 @@ describe('RuleEngine', () => {
       expect(engine.evaluate(rules, context)).toBe(rules[0]);
     });
   });
+
+  describe('segment membership', () => {
+    // The flag JSON lists every segment member as a value.
+    const members = [
+      { identifier: 'a', type: 'user' },
+      { identifier: 'b', type: 'user' },
+      { identifier: 'c', type: null },
+    ];
+
+    const matches = (comparer: string, values: unknown[], context: Context): boolean => {
+      const rule = {
+        criteria: { selector: 'segment', comparer, values },
+        value: { value: { boolean: true } },
+      } as unknown as Rule;
+
+      return engine.evaluate([rule], context) !== null;
+    };
+
+    describe.each(['equal', 'in'])('%s', (comparer) => {
+      it.each([
+        ['a', true],
+        ['b', true],
+        ['c', true],
+        ['z', false],
+      ])('context %s matches: %s', (identifier, expected) => {
+        expect(matches(comparer, members, new Context('user', undefined, identifier))).toBe(
+          expected
+        );
+      });
+    });
+
+    describe.each(['notequal', 'notin'])('%s', (comparer) => {
+      it.each([
+        ['a', false],
+        ['b', false],
+        ['c', false],
+        ['z', true],
+      ])('context %s matches: %s', (identifier, expected) => {
+        expect(matches(comparer, members, new Context('user', undefined, identifier))).toBe(
+          expected
+        );
+      });
+    });
+
+    it.each([
+      ['equal', false],
+      ['in', false],
+      ['notequal', true],
+      ['notin', true],
+    ])('treats an empty segment as containing nobody (%s)', (comparer, expected) => {
+      expect(matches(comparer, [], new Context('user', undefined, 'a'))).toBe(expected);
+    });
+
+    it.each([
+      ['equal', false],
+      ['in', false],
+      ['notequal', true],
+      ['notin', true],
+    ])('ignores a member of another context type (%s)', (comparer, expected) => {
+      const context = new Context('organization', undefined, 'a');
+
+      expect(matches(comparer, [{ identifier: 'a', type: 'user' }], context)).toBe(expected);
+    });
+
+    const unreadable: Array<[string, Record<string, unknown>]> = [
+      ['missing', {}],
+      ['null', { values: null }],
+      ['a number', { values: 7 }],
+      ['a number entry', { values: [7] }],
+      ['an entry without an identifier', { values: [{ id: 'a' }] }],
+      ['partly unreadable', { values: [{ identifier: 'z', type: 'user' }, {}] }],
+    ];
+
+    describe.each(unreadable)('with a member list that is %s', (_name, condition) => {
+      it.each(['equal', 'in', 'notequal', 'notin'])('never matches (%s)', (comparer) => {
+        const rule = {
+          criteria: { selector: 'segment', comparer, ...condition },
+          value: { value: { boolean: true } },
+        } as unknown as Rule;
+
+        expect(engine.evaluate([rule], new Context('user', undefined, 'a'))).toBeNull();
+      });
+    });
+
+    it.each(['equal', 'in', 'notequal', 'notin'])(
+      'leaves a context rule with an empty value list unmatched (%s)',
+      (comparer) => {
+        const rule = {
+          criteria: { selector: 'context', comparer, values: [] },
+          value: { value: { boolean: true } },
+        } as unknown as Rule;
+
+        expect(engine.evaluate([rule], new Context('user', undefined, 'a'))).toBeNull();
+      }
+    );
+
+    it.each(['equal', 'in', 'notequal', 'notin'])(
+      'never matches a context without an identifier (%s)',
+      (comparer) => {
+        expect(matches(comparer, members, new Context('user'))).toBe(false);
+      }
+    );
+  });
 });
