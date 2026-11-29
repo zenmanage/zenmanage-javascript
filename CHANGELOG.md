@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Build and type-check with TypeScript 7. No changes to the published package: the built output is byte-for-byte the same.
 
+### Fixed
+
+- Percentage rollouts now bucket identifiers with non-ASCII characters the same way the Zenmanage API and the other SDKs do. `crc32b` kept only the low byte of each character; it now hashes the UTF-8 bytes, in browsers, Node.js and React Native.
+
+  **Check this before upgrading if your context identifiers can contain non-ASCII characters** (accented letters, non-Latin scripts, emoji). Many of those users get a different bucket, so some move into a rollout that is already running and others move out of it. Identifiers made only of ASCII characters keep the same bucket. While apps are on mixed versions, an affected user can get a different result from each one. The exported `crc32b` function also returns different values for non-ASCII input.
+
 ## [3.5.4] - 2026-11-21
 
 ### Changed

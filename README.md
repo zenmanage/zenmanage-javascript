@@ -137,7 +137,7 @@ if (flag.isEnabled()) {
 **How it works:**
 
 - Configure the rollout percentage (0–100%) and a unique salt in the Zenmanage dashboard
-- The SDK hashes `salt:contextIdentifier` to deterministically assign each user to a bucket (0–99)
+- The SDK hashes the UTF-8 bytes of `salt:contextIdentifier` to deterministically assign each user to a bucket (0–99), the same bucket the Zenmanage API computes
 - Users whose bucket is below the percentage get the rollout value; others get the fallback
 - The same user always gets the same result (deterministic), and increasing the percentage never removes previously included users
 - Rollout rules can further refine targeting within the rollout group (e.g., only US users in the rollout)

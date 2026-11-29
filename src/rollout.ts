@@ -25,15 +25,50 @@ const CRC32_TABLE: Uint32Array = (() => {
 })();
 
 /**
- * Compute CRC32B hash of a string, matching PHP's hash('crc32b', ...) and
- * standard IEEE CRC32 implementations.
+ * Encode a string as UTF-8. Written out here because not every runtime the SDK
+ * supports has `TextEncoder` (some React Native engines don't). An unpaired
+ * surrogate becomes U+FFFD, as it does with `TextEncoder`.
+ */
+function utf8Bytes(input: string): number[] {
+  const bytes: number[] = [];
+
+  for (let i = 0; i < input.length; i++) {
+    let code = input.codePointAt(i) as number;
+
+    if (code > 0xffff) {
+      i++; // A surrogate pair takes two string positions
+    } else if (code >= 0xd800 && code <= 0xdfff) {
+      code = 0xfffd;
+    }
+
+    if (code < 0x80) {
+      bytes.push(code);
+    } else if (code < 0x800) {
+      bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    } else if (code < 0x10000) {
+      bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    } else {
+      bytes.push(
+        0xf0 | (code >> 18),
+        0x80 | ((code >> 12) & 0x3f),
+        0x80 | ((code >> 6) & 0x3f),
+        0x80 | (code & 0x3f)
+      );
+    }
+  }
+
+  return bytes;
+}
+
+/**
+ * Compute the CRC32B hash of a string's UTF-8 bytes, matching PHP's
+ * hash('crc32b', ...) and standard IEEE CRC32 implementations.
  *
  * @returns Unsigned 32-bit integer
  */
 export function crc32b(input: string): number {
   let crc = 0xffffffff;
-  for (let i = 0; i < input.length; i++) {
-    const byte = input.charCodeAt(i) & 0xff;
+  for (const byte of utf8Bytes(input)) {
     crc = (crc >>> 8) ^ CRC32_TABLE[(crc ^ byte) & 0xff];
   }
   return (crc ^ 0xffffffff) >>> 0; // Ensure unsigned 32-bit

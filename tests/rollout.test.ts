@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { crc32b, isInBucket } from '../src/rollout';
 
 describe('rollout', () => {
@@ -31,6 +31,48 @@ describe('rollout', () => {
       const hash1 = crc32b('same-input');
       const hash2 = crc32b('same-input');
       expect(hash1).toBe(hash2);
+    });
+  });
+
+  describe('crc32b UTF-8 encoding', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    });
+
+    // The first and last code points of each UTF-8 length, and both sides of the
+    // surrogate range. Expected values come from PHP's hash('crc32b', ...).
+    const boundaries: [number, number][] = [
+      [0x7f, 0x12b88320],
+      [0x80, 0x55ad2413],
+      [0x7ff, 0x1ca76532],
+      [0x800, 0x151c367b],
+      [0xd7ff, 0xf37ca229],
+      [0xe000, 0x8a063fd3],
+      [0xffff, 0x657c52e5],
+      [0x10000, 0x8c0a6a20],
+      [0x10ffff, 0xfaaa1e3b],
+    ];
+
+    for (const [codePoint, expected] of boundaries) {
+      it(`should hash the UTF-8 bytes of U+${codePoint.toString(16).toUpperCase()}`, () => {
+        expect(crc32b(String.fromCodePoint(codePoint))).toBe(expected);
+      });
+    }
+
+    it('should hash an unpaired surrogate as U+FFFD', () => {
+      expect(crc32b('a\ud800b')).toBe(0xd0b99122); // High surrogate with no low one
+      expect(crc32b('a\udc00b')).toBe(0xd0b99122); // Low surrogate on its own
+      expect(crc32b('a\ud800')).toBe(0xd6eda5a1); // High surrogate ending the string
+    });
+
+    it('should not depend on TextEncoder', async () => {
+      // Some React Native engines have no TextEncoder
+      vi.stubGlobal('TextEncoder', undefined);
+      vi.resetModules();
+      const rollout = await import('../src/rollout');
+
+      expect(rollout.crc32b('abc123:\u7528\u6237-1')).toBe(1821140998);
     });
   });
 
@@ -101,6 +143,53 @@ describe('rollout', () => {
           bucket: 39,
           at50: true,
           at25: false,
+          at10: false,
+        },
+        // Non-ASCII identifiers are hashed as UTF-8. These are written as escapes so
+        // that an editor can't change how an accented character is composed.
+        {
+          salt: 'abc123',
+          identifier: 'user-\u00e9', // user-é
+          unsigned: 2870208949,
+          bucket: 49,
+          at50: true,
+          at25: false,
+          at10: false,
+        },
+        {
+          salt: 'abc123',
+          identifier: 'user-e\u0301', // user-é with a combining accent
+          unsigned: 912439009,
+          bucket: 9,
+          at50: true,
+          at25: true,
+          at10: true,
+        },
+        {
+          salt: 'abc123',
+          identifier: '\u7528\u6237-1', // 用户-1
+          unsigned: 1821140998,
+          bucket: 98,
+          at50: false,
+          at25: false,
+          at10: false,
+        },
+        {
+          salt: 'abc123',
+          identifier: 'user-\u{1f600}', // user-😀
+          unsigned: 2548429970,
+          bucket: 70,
+          at50: false,
+          at25: false,
+          at10: false,
+        },
+        {
+          salt: 'abc123',
+          identifier: 'jos\u00e9@example.com', // josé@example.com
+          unsigned: 3380306317,
+          bucket: 17,
+          at50: true,
+          at25: true,
           at10: false,
         },
       ];
