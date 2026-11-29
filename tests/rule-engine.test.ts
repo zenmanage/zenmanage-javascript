@@ -1205,4 +1205,75 @@ describe('RuleEngine', () => {
       expect(engine.evaluate(rules, context)).toBe(rules[0]);
     });
   });
+
+  describe('segment membership', () => {
+    // The flag JSON lists every segment member as a value.
+    const members = [
+      { identifier: 'a', type: 'user' },
+      { identifier: 'b', type: 'user' },
+      { identifier: 'c', type: null },
+    ];
+
+    const matches = (comparer: string, values: unknown[], context: Context): boolean => {
+      const rule = {
+        criteria: { selector: 'segment', comparer, values },
+        value: { value: { boolean: true } },
+      } as unknown as Rule;
+
+      return engine.evaluate([rule], context) !== null;
+    };
+
+    describe.each(['equal', 'in'])('%s', (comparer) => {
+      it.each([
+        ['a', true],
+        ['b', true],
+        ['c', true],
+        ['z', false],
+      ])('context %s matches: %s', (identifier, expected) => {
+        expect(matches(comparer, members, new Context('user', undefined, identifier))).toBe(
+          expected
+        );
+      });
+    });
+
+    describe.each(['notequal', 'notin'])('%s', (comparer) => {
+      it.each([
+        ['a', false],
+        ['b', false],
+        ['c', false],
+        ['z', true],
+      ])('context %s matches: %s', (identifier, expected) => {
+        expect(matches(comparer, members, new Context('user', undefined, identifier))).toBe(
+          expected
+        );
+      });
+    });
+
+    it.each([
+      ['equal', false],
+      ['in', false],
+      ['notequal', true],
+      ['notin', true],
+    ])('treats an empty segment as containing nobody (%s)', (comparer, expected) => {
+      expect(matches(comparer, [], new Context('user', undefined, 'a'))).toBe(expected);
+    });
+
+    it.each([
+      ['equal', false],
+      ['in', false],
+      ['notequal', true],
+      ['notin', true],
+    ])('ignores a member of another context type (%s)', (comparer, expected) => {
+      const context = new Context('organization', undefined, 'a');
+
+      expect(matches(comparer, [{ identifier: 'a', type: 'user' }], context)).toBe(expected);
+    });
+
+    it.each(['equal', 'in', 'notequal', 'notin'])(
+      'never matches a context without an identifier (%s)',
+      (comparer) => {
+        expect(matches(comparer, members, new Context('user'))).toBe(false);
+      }
+    );
+  });
 });

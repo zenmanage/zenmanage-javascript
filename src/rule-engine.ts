@@ -14,6 +14,17 @@ interface CdnRuleCondition {
 }
 
 /**
+ * Segment comparers, each with whether it matches the segment's members (true) or everyone
+ * else (false).
+ */
+const SEGMENT_COMPARERS = new Map([
+  ['equal', true],
+  ['in', true],
+  ['notequal', false],
+  ['notin', false],
+]);
+
+/**
  * Rule engine for evaluating flag rules against context
  */
 export class RuleEngine {
@@ -185,15 +196,18 @@ export class RuleEngine {
       return false;
     }
 
-    const targets = this.toContextTargets(clause.value);
-    if (targets.length === 0) {
-      return false;
-    }
-
     const contextType = context.getType();
-    const matchingTargets = targets
+    const matchingTargets = this.toContextTargets(clause.value)
       .filter((target) => target.type == null || target.type === contextType)
       .map((target) => target.identifier);
+
+    // A segment's values are its member list, so every one of them counts. An empty list is
+    // an empty segment, which leaves everyone outside it.
+    const matchesMembers =
+      clause.attribute === 'segment' ? SEGMENT_COMPARERS.get(clause.operator) : undefined;
+    if (matchesMembers !== undefined) {
+      return matchingTargets.includes(identifier) === matchesMembers;
+    }
 
     if (matchingTargets.length === 0) {
       return false;
