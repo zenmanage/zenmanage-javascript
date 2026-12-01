@@ -79,11 +79,13 @@ async function main() {
   try {
     const flag = await zenmanage.flags().single('example-number-flag', 42);
 
+    // Each accessor only reads its own flag type. This is a number flag, so
+    // asNumber() returns the value and the other accessors return a safe value.
     console.log(`   getValue(): ${flag.getValue()}`);
-    console.log(`   asString(): ${flag.asString()}`);
     console.log(`   asNumber(): ${flag.asNumber()}`);
-    console.log(`   asBool(): ${flag.asBool()}`);
-    console.log(`   isEnabled(): ${flag.isEnabled()}\n`);
+    console.log(`   asString(): "${flag.asString()}" (not a string flag)`);
+    console.log(`   asBool(): ${flag.asBool()} (true for every non-boolean flag)`);
+    console.log(`   isEnabled(): ${flag.isEnabled()} (not a boolean flag)\n`);
   } catch (error) {
     console.error('   Error:', (error as Error).message);
   }
