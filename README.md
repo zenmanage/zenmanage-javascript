@@ -432,22 +432,24 @@ console.log(theme.asJson()); // { mode: 'light', accent: '#4f46e5' }
 All flags have multiple accessor methods:
 
 - `isEnabled()`: Boolean check (only true for boolean flags with value `true`)
-- `asBool()`: Get value as boolean
-- `asString()`: Get value as string
-- `asNumber()`: Get value as number
+- `asBool()`: The value of a boolean flag, `true` for every other flag type
+- `asString()`: The value of a string flag, `""` for every other flag type
+- `asNumber()`: The value of a number flag, `0` for every other flag type
 - `asJson()`: Get value as decoded JSON (an object or array)
 - `getValue()`: Get raw value
 
 ### Value Types & Cross-Type Coercion
 
-A flag's `type` is one of `boolean`, `string`, `number`, or `json`. Calling the "wrong" accessor for a flag's type never throws — each accessor only recognizes its own value wrapper and falls back to a safe zero value for `json` rather than attempting a lossy conversion:
+A flag's `type` is one of `boolean`, `string`, `number`, or `json`. Calling the "wrong" accessor for a flag's type never throws. Each accessor only recognizes its own value wrapper and falls back to a safe zero value for every other type. It never converts between types: a string flag holding `"42"` reads as `0`, not `42`, and a number flag holding `0` reads as `true` through `asBool()`, not `false`.
 
-| Called on →<br>Flag type ↓ | `asBool()` | `asString()` | `asNumber()` | `asJson()`          |
-| --------------------------- | ---------- | ------------ | ------------ | ------------------- |
-| `boolean`                    | the bool   | `"true"`/`"false"` | `1`/`0` | `{}`                 |
-| `string`                     | truthiness of the string | the string | parsed number or `0` | `{}` |
-| `number`                     | truthiness of the number | the number as a string | the number | `{}` |
-| `json`                       | `true`     | `""`         | `0`          | the decoded value    |
+| Called on →<br>Flag type ↓ | `asBool()` | `asString()` | `asNumber()` | `asJson()`        |
+| -------------------------- | ---------- | ------------ | ------------ | ----------------- |
+| `boolean`                  | the bool   | `""`         | `0`          | `{}`              |
+| `string`                   | `true`     | the string   | `0`          | `{}`              |
+| `number`                   | `true`     | `""`         | the number   | `{}`              |
+| `json`                     | `true`     | `""`         | `0`          | the decoded value |
+
+To read a boolean flag, use `isEnabled()`. It is `true` only for a boolean flag set to `true`, and `false` for every other flag type.
 
 **Default values** passed to `single(key, defaultValue)` or `DefaultsCollection` are typed from the JavaScript value itself: a plain object or array becomes a `json`-typed flag (not stringified), so `asJson()` on a missing flag with an object/array default returns that value unchanged.
 

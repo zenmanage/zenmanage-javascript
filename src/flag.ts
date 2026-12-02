@@ -67,74 +67,45 @@ export class Flag {
   }
 
   /**
-   * Get the flag value as a boolean
+   * Get the flag value as a boolean.
+   *
+   * A boolean flag returns its value. Every other flag type returns `true`,
+   * so a string or number flag is never read as "off" because its value is
+   * `""` or `0`. A value with no recognized wrapper returns `false`.
    */
   asBool(): boolean {
     const value = this.target.value.value;
     if ('boolean' in value) {
       return Boolean(value.boolean);
     }
-    if ('number' in value) {
-      return Boolean(value.number);
-    }
-    if ('string' in value) {
-      return Boolean(value.string);
-    }
-    if ('json' in value) {
-      return Boolean(value.json);
-    }
-    return Boolean(Object.values(value)[0]);
+    return 'string' in value || 'number' in value || 'json' in value;
   }
 
   /**
-   * Get the flag value as a string
+   * Get the flag value as a string.
+   *
+   * Only a string flag returns its value. Every other flag type returns `""`.
    */
   asString(): string {
     const value = this.target.value.value;
     if ('string' in value) {
       return String(value.string);
     }
-    if ('boolean' in value) {
-      return String(value.boolean);
-    }
-    if ('number' in value) {
-      return String(value.number);
-    }
-    if ('json' in value) {
-      // A structured value has no meaningful string form — return the safe
-      // zero value instead of stringifying (e.g. "[object Object]").
-      return '';
-    }
-    // Fallback to first value found
-    const firstValue = Object.values(value)[0];
-    return firstValue !== undefined ? String(firstValue) : '';
+    return '';
   }
 
   /**
-   * Get the flag value as a number
+   * Get the flag value as a number.
+   *
+   * Only a number flag returns its value. Every other flag type returns `0`,
+   * including a string that holds a number.
    */
   asNumber(): number {
     const value = this.target.value.value;
     if ('number' in value) {
       return Number(value.number);
     }
-    if ('string' in value) {
-      const parsed = parseFloat(String(value.string));
-      return isNaN(parsed) ? 0 : parsed;
-    }
-    if ('boolean' in value) {
-      return value.boolean ? 1 : 0;
-    }
-    if ('json' in value) {
-      // A structured value has no meaningful numeric form — return the safe
-      // zero value instead of parsing its stringified form.
-      return 0;
-    }
-    // Fallback: try to parse first value found
-    const firstValue = Object.values(value)[0];
-    if (firstValue === undefined) return 0;
-    const parsed = parseFloat(String(firstValue));
-    return isNaN(parsed) ? 0 : parsed;
+    return 0;
   }
 
   /**
