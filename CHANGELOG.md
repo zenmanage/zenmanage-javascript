@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-02
+
 ### Changed
 
 - **Breaking:** `asBool()`, `asString()` and `asNumber()` now follow the same cross-type table as the other Zenmanage SDKs. Each accessor only reads its own flag type, and returns a safe value for every other type:
@@ -23,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `asBool()` is `true` for every string, number and json flag, whatever its value. `asNumber()` no longer parses strings, so `"12px"` is `0` instead of `12`. `isEnabled()` and `asJson()` are unchanged.
 
   **Check this before upgrading.** A number flag holding `0` that you read with `asBool()` switches from off to on. A string flag that you read with `asNumber()`, or a number or boolean flag that you read with `asString()`, returns the zero value. To read a boolean flag, use `isEnabled()`. Read each flag with the accessor that matches its type.
+
+- Updated the development dependencies `typescript-eslint` (8.72.2 to 8.74.0) and `prettier` (3.9.9 to 3.10.1), which clears a `minimatch` advisory in the development tree. These updates don't change the code or what you install.
 
 ## [3.5.6] - 2026-11-29
 
