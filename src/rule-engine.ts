@@ -6,11 +6,14 @@ import type { Rule, RuleCondition, RuleContextTarget } from './types';
  *   { selector, selector_subtype?, comparer, values: string[] | CdnTarget[] }
  * The rule engine normalises this into the internal RuleCondition format before evaluation.
  */
+/** One entry of a CDN `values` array. A `null` entry can't be read. */
+type CdnRuleValue = string | { identifier: string; type?: string | null } | null;
+
 interface CdnRuleCondition {
   selector: string;
   selector_subtype?: string | null;
   comparer: string;
-  values?: Array<string | { identifier: string; type?: string | null }>;
+  values?: CdnRuleValue[];
 }
 
 /**
@@ -174,25 +177,11 @@ export class RuleEngine {
   }
 
   /**
-   * Convert CDN `values` array into the internal clause value type.
-   * Plain strings become a string array; object entries become RuleContextTarget[].
+   * Convert CDN `values` array into the internal clause value type. The entries are passed
+   * through as they are: whatever reads them skips one it can't use, such as `null`.
    */
-  private normalizeCdnValues(
-    values: Array<string | { identifier: string; type?: string | null }>
-  ): string[] | RuleContextTarget[] | undefined {
-    if (values.length === 0) {
-      return undefined;
-    }
-
-    if (typeof values[0] === 'string') {
-      return values as string[];
-    }
-
-    // A `null` entry becomes one without an identifier, which reads as unreadable.
-    return (values as Array<{ identifier: string; type?: string | null }>).map((v) => ({
-      identifier: v?.identifier,
-      type: v?.type ?? null,
-    }));
+  private normalizeCdnValues(values: CdnRuleValue[]): string[] | RuleContextTarget[] | undefined {
+    return values.length === 0 ? undefined : (values as string[] | RuleContextTarget[]);
   }
 
   private evaluateContextClause(clause: RuleCondition, context: Context): boolean {

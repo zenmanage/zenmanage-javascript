@@ -153,6 +153,18 @@ describe('RuleEngine negated rules', () => {
       });
     });
 
+    it.each([
+      ['before a string', [null, 'alice']],
+      ['after a string', ['alice', null]],
+      ['before an object', [null, { identifier: 'alice', type: 'user' }]],
+      ['between a string and an object', ['bob', null, { identifier: 'alice', type: 'user' }]],
+    ])('reads the other targets with a null entry %s', (_name, targets) => {
+      const context = identified('user', 'alice');
+
+      expect(matches(contextRule('in', targets), context)).toBe(true);
+      expect(matches(contextRule('notin', targets), context)).toBe(false);
+    });
+
     it.each(['alice', 'bob'])('notin never matches the listed context %s', (identifier) => {
       const targets = [
         { identifier: 'alice', type: 'user' },
