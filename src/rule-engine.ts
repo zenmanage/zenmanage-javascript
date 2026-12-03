@@ -188,9 +188,10 @@ export class RuleEngine {
       return values as string[];
     }
 
+    // A `null` entry becomes one without an identifier, which reads as unreadable.
     return (values as Array<{ identifier: string; type?: string | null }>).map((v) => ({
-      identifier: v.identifier,
-      type: v.type ?? null,
+      identifier: v?.identifier,
+      type: v?.type ?? null,
     }));
   }
 
@@ -218,7 +219,10 @@ export class RuleEngine {
       );
     }
 
-    if (matchingTargets.length === 0) {
+    // A rule without targets matches nothing, negated or not. One whose targets are all of
+    // other types still has something to compare: `equal` and `in` don't match, so their
+    // opposites do.
+    if (targets.length === 0) {
       return false;
     }
 
