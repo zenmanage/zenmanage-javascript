@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-04
+
 ### Changed
 
-- **Breaking:** The SDK now requires Node.js 22 or later. `engines.node` was `>=16.0.0` and is now `>=22.0.0`, and CI tests Node.js 22 and 24. Browser support doesn't change.
+- **Breaking:** The SDK now requires Node.js 22 or later. `engines.node` was `>=16.0.0` and is now `>=22.0.0`, and CI tests Node.js 22 and 24. Browser support doesn't change, and neither does the API.
 
   **Check this before upgrading** if you run the SDK on Node.js 20 or older. Installs that enforce `engines` (Yarn 1, or npm and pnpm with `engine-strict`) fail there, and others print a warning. Move to Node.js 22 or later, or stay on 4.x.
+
+  5.0.0 includes the fixes in 4.0.1.
+
+## [4.0.1] - 2026-12-04
 
 ### Fixed
 
