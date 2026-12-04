@@ -22,7 +22,7 @@ Use `@zenmanage/sdk` for browser apps or universal code. Use `@zenmanage/sdk/nod
 - 🛡️ **Safe**: Graceful fallbacks and error handling built-in
 - 📊 **Insightful**: Automatic usage tracking (optional)
 - 🧪 **Testable**: Easy to mock in tests
-- 🌐 **Universal**: Works in Node.js (16+) and modern browsers
+- 🌐 **Universal**: Works in Node.js (22+) and modern browsers
 - 📘 **TypeScript**: Full type definitions included
 
 ## Installation
@@ -32,7 +32,7 @@ npm install @zenmanage/sdk
 ```
 
 **Browser Requirements**: Modern browsers with fetch API support (or use a polyfill)
-**Node.js Requirements**: Node.js 16+ (requires native fetch API)
+**Node.js Requirements**: Node.js 22 or later
 
 ## Key Compatibility
 

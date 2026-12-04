@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The SDK now requires Node.js 22 or later. `engines.node` was `>=16.0.0` and is now `>=22.0.0`, and CI tests Node.js 22 and 24. Browser support doesn't change.
+
+  **Check this before upgrading** if you run the SDK on Node.js 20 or older. Installs that enforce `engines` (Yarn 1, or npm and pnpm with `engine-strict`) fail there, and others print a warning. Move to Node.js 22 or later, or stay on 4.x.
+
 ### Fixed
 
 - A `context` rule using `notequal` or `notin` now matches a context when none of the rule's targets is of that context's type. With a rule listing the user `alice`, an organization (even one also identified as `alice`) now matches `notin`, because it isn't one of the listed contexts. Before, no `context` rule matched it. A context without an identifier, and a rule without any targets, still match nothing.
