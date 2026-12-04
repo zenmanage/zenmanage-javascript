@@ -6,11 +6,14 @@ import type { Rule, RuleCondition, RuleContextTarget } from './types';
  *   { selector, selector_subtype?, comparer, values: string[] | CdnTarget[] }
  * The rule engine normalises this into the internal RuleCondition format before evaluation.
  */
+/** One entry of a CDN `values` array. A `null` entry can't be read. */
+type CdnRuleValue = string | { identifier: string; type?: string | null } | null;
+
 interface CdnRuleCondition {
   selector: string;
   selector_subtype?: string | null;
   comparer: string;
-  values?: Array<string | { identifier: string; type?: string | null }>;
+  values?: CdnRuleValue[];
 }
 
 /**
@@ -174,24 +177,11 @@ export class RuleEngine {
   }
 
   /**
-   * Convert CDN `values` array into the internal clause value type.
-   * Plain strings become a string array; object entries become RuleContextTarget[].
+   * Convert CDN `values` array into the internal clause value type. The entries are passed
+   * through as they are: whatever reads them skips one it can't use, such as `null`.
    */
-  private normalizeCdnValues(
-    values: Array<string | { identifier: string; type?: string | null }>
-  ): string[] | RuleContextTarget[] | undefined {
-    if (values.length === 0) {
-      return undefined;
-    }
-
-    if (typeof values[0] === 'string') {
-      return values as string[];
-    }
-
-    return (values as Array<{ identifier: string; type?: string | null }>).map((v) => ({
-      identifier: v.identifier,
-      type: v.type ?? null,
-    }));
+  private normalizeCdnValues(values: CdnRuleValue[]): string[] | RuleContextTarget[] | undefined {
+    return values.length === 0 ? undefined : (values as string[] | RuleContextTarget[]);
   }
 
   private evaluateContextClause(clause: RuleCondition, context: Context): boolean {
@@ -218,7 +208,10 @@ export class RuleEngine {
       );
     }
 
-    if (matchingTargets.length === 0) {
+    // A rule without targets matches nothing, negated or not. One whose targets are all of
+    // other types still has something to compare: `equal` and `in` don't match, so their
+    // opposites do.
+    if (targets.length === 0) {
       return false;
     }
 
