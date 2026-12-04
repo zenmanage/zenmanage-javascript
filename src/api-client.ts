@@ -266,12 +266,12 @@ export class ApiClient {
       return window.fetch(url, options);
     }
 
-    // In Node.js, use native fetch (Node 18+) or throw error
+    // In Node.js, use native fetch (Node 22+) or throw error
     if (typeof globalThis.fetch === 'function') {
       return globalThis.fetch(url, options);
     }
 
-    throw new Error('fetch is not available. Please use Node.js 18+ or a polyfill like node-fetch');
+    throw new Error('fetch is not available. Please use Node.js 22+ or a polyfill like node-fetch');
   }
 
   /**
