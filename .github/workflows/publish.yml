@@ -2,7 +2,7 @@ name: Publish
 
 on:
   push:
-    branches: [main]
+    branches: [release/4.x]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -42,6 +42,18 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # Publishing moves npm's `latest` tag. Stop once a newer major holds it.
+      - name: Refuse to publish over a newer major
+        run: |
+          latest="$(npm view @zenmanage/sdk dist-tags.latest)"
+          case "$latest" in
+            4.*) ;;
+            *)
+              echo "::error::npm's latest is $latest. A 4.x release now needs its own dist-tag."
+              exit 1
+              ;;
+          esac
 
       - name: Publish if version changed
         uses: JS-DevTools/npm-publish@0fd2f4369c5d6bcfcde6091a7c527d810b9b5c3f # v4.1.5
