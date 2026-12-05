@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-12-04
+
+### Changed
+
+- Updated the development dependencies `vitest` and `@vitest/coverage-v8` (5.1.1 to 5.1.2), `eslint` (10.15.0 to 10.16.0), `eslint-config-prettier` (10.1.8 to 10.1.9) and `@types/node` (26.6.6 to 26.6.11), and the transitive `cross-spawn` (7.0.6 to 7.1.2) and `minimatch` (11.0.9 to 11.0.10). This clears one critical and two high `cross-spawn` advisories and one low `minimatch` advisory in the development tree. These updates don't change the code or what you install.
+
 ## [5.0.0] - 2026-12-04
 
 ### Changed
