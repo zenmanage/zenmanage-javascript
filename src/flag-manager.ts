@@ -49,6 +49,10 @@ class RulesState {
   expireAt = 0;
   /** The reload in progress, so concurrent callers (on any copy) share it. */
   reloading: Promise<void> | null = null;
+  /** Numbers each load in the order it started. */
+  loadSeq = 0;
+  /** The number of the load whose rules are in memory. A load that started earlier is dropped. */
+  appliedSeq = 0;
 }
 
 /**
@@ -280,6 +284,7 @@ export class FlagManager {
    * there, so the caller goes on to the API.
    */
   private async loadRulesFromCache(): Promise<boolean> {
+    const seq = ++this.rules.loadSeq;
     const cached = await this.cache.get(CACHE_KEY);
 
     if (cached === null) {
@@ -292,8 +297,12 @@ export class FlagManager {
       const data = JSON.parse(cached);
 
       if (data && Array.isArray(data.flags)) {
-        this.useRules(data.flags as FlagData[]);
-        this.startTtl();
+        // Rules that a newer load already replaced are dropped, and there is
+        // nothing left to load: the newer rules are in memory
+        if (this.useRules(data.flags as FlagData[], seq)) {
+          this.startTtl();
+        }
+
         return true;
       }
     } catch (error) {
@@ -308,11 +317,23 @@ export class FlagManager {
   /**
    * Make these the rules in memory. Assigns `flags` and `flagsByKey` together
    * so the two can never fall out of sync.
+   *
+   * `seq` is the number the load took when it started. Rules from a load that
+   * started before the one already applied are dropped, so a slow automatic
+   * reload can't overwrite what a `refreshRules()` loaded after it started,
+   * for the manager and all its copies. Returns whether the rules were applied.
    */
-  private useRules(flagsData: FlagData[]): void {
+  private useRules(flagsData: FlagData[], seq: number): boolean {
+    if (seq < this.rules.appliedSeq) {
+      this.logger.debug('Ignoring rules from a load that a newer one replaced');
+      return false;
+    }
+
     const parsed = this.parseFlags(flagsData);
+    this.rules.appliedSeq = seq;
     this.rules.flags = parsed.flags;
     this.rules.flagsByKey = parsed.flagsByKey;
+    return true;
   }
 
   /**
@@ -327,9 +348,11 @@ export class FlagManager {
 
   /**
    * Drop the rules in memory so every lookup falls through to the caller's
-   * defaults.
+   * defaults. Loads that started before this are dropped when they finish,
+   * so they can't bring the discarded rules back.
    */
   private discardRules(): void {
+    this.rules.appliedSeq = ++this.rules.loadSeq;
     this.rules.flags = [];
     this.rules.flagsByKey = new Map();
   }
@@ -393,8 +416,14 @@ export class FlagManager {
     this.logger.info('Fetching rules from API');
 
     try {
+      const seq = ++this.rules.loadSeq;
       const response = await this.apiClient.getRules();
-      this.useRules(response.flags);
+
+      if (!this.useRules(response.flags, seq)) {
+        // A newer load replaced these rules while they were in flight. Its
+        // rules are the ones to keep in memory and in the cache.
+        return;
+      }
 
       // Cache the response. The rules are already in hand, so a cache that
       // can't be written to is not a failed load: the next reload just goes
@@ -407,7 +436,10 @@ export class FlagManager {
         });
       }
 
-      this.startTtl();
+      // A newer load that applied while the cache was written starts its own TTL
+      if (this.rules.appliedSeq === seq) {
+        this.startTtl();
+      }
 
       this.logger.info('Rules loaded and cached', {
         count: this.rules.flags?.length,

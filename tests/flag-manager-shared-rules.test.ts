@@ -291,6 +291,89 @@ describe('FlagManager copies share the rules', () => {
     });
   });
 
+  describe('a reload that finishes after a refresh', () => {
+    /** An API whose reads wait until the test lets them answer, oldest first. */
+    function createDeferredApi() {
+      const pending: Array<{
+        resolve: (value: string) => void;
+        reject: (error: Error) => void;
+      }> = [];
+      const apiClient = {
+        getRules: vi.fn(
+          () =>
+            new Promise((resolve, reject) => {
+              pending.push({
+                resolve: (value: string) =>
+                  resolve({ version: '2026-02-24', flags: [stringFlag('a', value)] }),
+                reject,
+              });
+            })
+        ),
+        reportUsage: vi.fn(async () => {}),
+      } as unknown as ApiClient;
+
+      return { pending, apiClient };
+    }
+
+    it('does not overwrite the rules the refresh loaded, for any copy', async () => {
+      const { pending, apiClient } = createDeferredApi();
+      const manager = createManager(apiClient);
+      const copy = manager.withContext(Context.single('user', 'one'));
+
+      const first = copy.single('a');
+      await vi.waitFor(() => expect(pending).toHaveLength(1));
+      advance(TTL_SECONDS + 1);
+
+      // Rules expire while the first load is slow, and a refresh starts after it
+      const refreshing = manager.refreshRules();
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
+      pending[1].resolve('newer');
+      await refreshing;
+
+      pending[0].resolve('older');
+      await first;
+
+      expect((await manager.single('a')).asString()).toBe('newer');
+      expect((await copy.single('a')).asString()).toBe('newer');
+    });
+
+    it('does not put the older rules in the cache', async () => {
+      const { pending, apiClient } = createDeferredApi();
+      const cache = new InMemoryCache();
+      const manager = createManager(apiClient, cache);
+
+      const first = manager.single('a');
+      await vi.waitFor(() => expect(pending).toHaveLength(1));
+      const refreshing = manager.refreshRules();
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
+      pending[1].resolve('newer');
+      await refreshing;
+      pending[0].resolve('older');
+      await first;
+
+      const cached = JSON.parse((await cache.get('zenmanage_rules')) as string);
+      expect(cached.flags[0].target.value.value.string).toBe('newer');
+    });
+
+    it('does not bring back rules a failed refresh dropped', async () => {
+      const { pending, apiClient } = createDeferredApi();
+      const manager = createManager(apiClient);
+      const copy = manager.withContext(Context.single('user', 'one'));
+
+      const first = copy.single('a', 'fallback');
+      await vi.waitFor(() => expect(pending).toHaveLength(1));
+      const refreshing = manager.refreshRules();
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
+      pending[1].reject(new Error('network error'));
+      await expect(refreshing).rejects.toThrow('network error');
+
+      pending[0].resolve('older');
+      await first;
+
+      expect((await copy.single('a', 'fallback')).asString()).toBe('fallback');
+    });
+  });
+
   describe('refreshRules()', () => {
     it('on a copy, updates the manager it came from and its other copies', async () => {
       const { served, apiClient } = createApi('v1');
