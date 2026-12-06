@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A manager made with `withContext()` or `withDefaults()` now shares the rules with the manager it came from: the parsed flags, when they expire, and any reload in progress. Before, each copy read the cache and parsed the whole rules payload itself the first time it was used, so code that makes a copy per request (a server helper, for example) parsed the rules on every request. Now they are parsed once per cache lifetime, however many copies there are. Each copy keeps its own context and defaults.
+- Copies that find the rules missing or expired at the same time now make one cache read and one API request between them, and when that request fails they share its result and the 30 second pause before the next attempt. A copy also keeps the rules its source had when a reload fails, instead of starting empty.
+- `refreshRules()` on a copy now refreshes the rules for the manager it came from and for its other copies, and the other way round. A refresh that fails drops the rules for all of them. Before, a refresh only reached the manager it was called on.
+
 ## [5.0.1] - 2026-12-04
 
 ### Changed

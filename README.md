@@ -484,6 +484,8 @@ await zenmanage.flags().refreshRules();
 
 If the API can't be reached when the TTL runs out, the SDK keeps serving the rules it already has and tries again after 30 seconds.
 
+`withContext()` and `withDefaults()` return a copy with its own context and defaults, and the copy shares the rules with the manager it came from. Making a copy for every request is cheap: the rules are parsed once per cache lifetime, not once per copy. `refreshRules()` on any of them refreshes all of them.
+
 ### Manual Usage Reporting
 
 ```typescript
@@ -711,9 +713,9 @@ Manages flag evaluation.
 
 - `single(key, defaultValue?)`: Get a single flag by key
 - `all()`: Get all flags
-- `withContext(context)`: Create new manager with context
-- `withDefaults(defaults)`: Create new manager with defaults
-- `refreshRules()`: Force refresh rules from API
+- `withContext(context)`: Create new manager with context (shares the rules with this manager)
+- `withDefaults(defaults)`: Create new manager with defaults (shares the rules with this manager)
+- `refreshRules()`: Force refresh rules from API, for this manager and every copy of it
 - `reportUsage(key, context?)`: Manually report flag usage
 
 ### Context
