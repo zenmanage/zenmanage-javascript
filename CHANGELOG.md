@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-06
+
 ### Changed
 
 - A manager made with `withContext()` or `withDefaults()` now shares the rules with the manager it came from: the parsed flags, when they expire, and any reload in progress. Before, each copy read the cache and parsed the whole rules payload itself the first time it was used, so code that makes a copy per request (a server helper, for example) parsed the rules on every request. Now they are parsed once per cache lifetime, however many copies there are. Each copy keeps its own context and defaults.
