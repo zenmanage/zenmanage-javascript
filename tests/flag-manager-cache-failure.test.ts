@@ -162,3 +162,53 @@ describe('FlagManager with a cache that fails', () => {
     expect(manager.getLoadError()).toBeNull();
   });
 });
+
+describe('FlagManager when a refresh overlaps a cache read that then fails', () => {
+  function stringFlag(value: string) {
+    return buildFlag({
+      key: 'a',
+      type: 'string',
+      target: {
+        version: 'tar_test',
+        expired_at: null,
+        published_at: '2026-02-20T00:00:00+00:00',
+        scheduled_at: null,
+        value: { version: 'val_test', value: { string: value } },
+      },
+    });
+  }
+
+  it('keeps the rules of the later API request, which are the newest', async () => {
+    let rejectRead!: (error: Error) => void;
+    const cache = createCache({
+      get: vi.fn(
+        () =>
+          new Promise<string | null>((_, reject) => {
+            rejectRead = reject;
+          })
+      ),
+    });
+    const served = ['from-refresh', 'from-reload'];
+    const apiClient = {
+      getRules: vi.fn(async () => ({
+        version: '2026-02-24',
+        flags: [stringFlag(served.shift()!)],
+      })),
+      reportUsage: vi.fn(async () => {}),
+    } as unknown as ApiClient;
+    const { manager } = createManager(apiClient, cache);
+
+    const reload = manager.all();
+    await vi.waitFor(() => expect(cache.get).toHaveBeenCalledTimes(1));
+    await manager.refreshRules();
+    expect((await manager.single('a')).getValue()).toBe('from-refresh');
+
+    rejectRead(new Error('storage down'));
+    await reload;
+
+    // The reload asked the API after the refresh did, so its answer is the newer one
+    expect(apiClient.getRules).toHaveBeenCalledTimes(2);
+    expect((await manager.single('a')).getValue()).toBe('from-reload');
+    expect(manager.getLoadError()).toBeNull();
+  });
+});
