@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-10
+
 ### Added
 
 - `FlagManager.getLoadError()` returns why the last rules load failed, or `null` if it didn't. `all()` and `single()` still don't throw when the rules can't be loaded (`single()` returns the default you gave it), so before this a failed load looked the same as an environment with no flags. The error stays until a load succeeds, so you can read it after any call, and a manager made with `withContext()` or `withDefaults()` reports the same error as the one it came from. It also reports a reload that failed while the previous rules are still being served.
