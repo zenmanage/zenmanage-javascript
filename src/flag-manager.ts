@@ -36,6 +36,10 @@ function isKnownFlagType(type: unknown): type is FlagType {
   return KNOWN_FLAG_TYPES.has(type as FlagType);
 }
 
+function toError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
 /**
  * The rules in memory, and everything that goes with them. One instance is
  * shared by a manager and every copy made from it (`withContext()`,
@@ -53,6 +57,8 @@ class RulesState {
   loadSeq = 0;
   /** The number of the load whose rules are in memory. A load that started earlier is dropped. */
   appliedSeq = 0;
+  /** Why the last load failed, until a load succeeds. See `getLoadError()`. */
+  loadError: Error | null = null;
 }
 
 /**
@@ -165,6 +171,23 @@ export class FlagManager {
   }
 
   /**
+   * Why the last attempt to load the rules failed, or `null` if it didn't
+   * (or hasn't run yet). `all()` and `single()` never throw for a failed
+   * load: they serve the caller's defaults, so this is how a caller tells
+   * that from an environment with no flags. The error stays until a load
+   * succeeds, so a read before the next attempt (there is a pause after a
+   * failure, see `RELOAD_RETRY_SECONDS`) returns the same error object, and
+   * callers can use that to report each failure once. Shared with every copy
+   * of this manager, like the rules.
+   *
+   * It also reports a reload that failed while the previous rules are still
+   * being served: the rules in use are then stale, not missing.
+   */
+  getLoadError(): Error | null {
+    return this.rules.loadError;
+  }
+
+  /**
    * Report flag usage to the API
    */
   async reportUsage(key: string, context?: Context, defaultValue?: FlagValue): Promise<void> {
@@ -210,6 +233,7 @@ export class FlagManager {
     } catch (error) {
       // An explicit refresh that fails must not leave the old rules queryable
       this.discardRules();
+      this.rules.loadError = toError(error);
       this.retryReloadSoon();
       throw error;
     }
@@ -274,6 +298,7 @@ export class FlagManager {
         this.discardRules();
       }
 
+      this.rules.loadError = toError(error);
       this.retryReloadSoon();
       throw error;
     }
@@ -331,6 +356,7 @@ export class FlagManager {
 
     const parsed = this.parseFlags(flagsData);
     this.rules.appliedSeq = seq;
+    this.rules.loadError = null;
     this.rules.flags = parsed.flags;
     this.rules.flagsByKey = parsed.flagsByKey;
     return true;

@@ -484,6 +484,16 @@ await zenmanage.flags().refreshRules();
 
 If the API can't be reached when the TTL runs out, the SDK keeps serving the rules it already has and tries again after 30 seconds.
 
+`all()` and `single()` don't throw when the rules can't be loaded: they serve your defaults. To tell that from an environment with no flags, read `getLoadError()` after the call. It returns the error from the last failed load, and `null` once a load has succeeded.
+
+```typescript
+const flags = await zenmanage.flags().all();
+const loadError = zenmanage.flags().getLoadError();
+if (loadError) {
+  console.warn('Serving defaults:', loadError.message);
+}
+```
+
 `withContext()` and `withDefaults()` return a copy with its own context and defaults, and the copy shares the rules with the manager it came from. Making a copy for every request is cheap: the rules are parsed once per cache lifetime, not once per copy. `refreshRules()` on any of them refreshes all of them.
 
 ### Manual Usage Reporting
@@ -716,6 +726,7 @@ Manages flag evaluation.
 - `withContext(context)`: Create new manager with context (shares the rules with this manager)
 - `withDefaults(defaults)`: Create new manager with defaults (shares the rules with this manager)
 - `refreshRules()`: Force refresh rules from API, for this manager and every copy of it
+- `getLoadError()`: The error from the last failed rules load, or `null`. `all()` and `single()` serve your defaults when the rules can't be loaded, so read this to tell that from an environment with no flags
 - `reportUsage(key, context?)`: Manually report flag usage
 
 ### Context
