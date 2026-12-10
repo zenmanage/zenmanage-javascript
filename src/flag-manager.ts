@@ -37,7 +37,17 @@ function isKnownFlagType(type: unknown): type is FlagType {
 }
 
 function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
+  if (error instanceof Error) {
+    return error;
+  }
+
+  // A custom cache can reject with anything, including a value that has no
+  // string form (`Object.create(null)`). Recording the failure must not throw.
+  try {
+    return new Error(String(error));
+  } catch {
+    return new Error('Failed to load rules');
+  }
 }
 
 /**
@@ -172,9 +182,11 @@ export class FlagManager {
 
   /**
    * Why the last attempt to load the rules failed, or `null` if it didn't
-   * (or hasn't run yet). `all()` and `single()` never throw for a failed
-   * load: they serve the caller's defaults, so this is how a caller tells
-   * that from an environment with no flags. The error stays until a load
+   * (or hasn't run yet). `all()` and `single()` never throw because the
+   * rules couldn't be loaded: `all()` returns no flags, and `single()`
+   * returns the caller's default (or throws "Flag not found" if it was
+   * given none). So this is how a caller tells a failed load from an
+   * environment with no flags. The error stays until a load
    * succeeds, so a read before the next attempt (there is a pause after a
    * failure, see `RELOAD_RETRY_SECONDS`) returns the same error object, and
    * callers can use that to report each failure once. Shared with every copy
@@ -254,7 +266,7 @@ export class FlagManager {
       await this.ensureRulesLoaded();
     } catch (error) {
       this.logger.warn('Failed to load rules, falling back to configured defaults', {
-        error: error instanceof Error ? error.message : String(error),
+        error: toError(error).message,
       });
     }
   }
@@ -287,6 +299,11 @@ export class FlagManager {
    * into its default) and wait a short while before trying again.
    */
   private async reloadRules(): Promise<void> {
+    // A load that applied after this one started has newer rules in memory
+    // (a `refreshRules()` that finished first, for example), so this one's
+    // failure is no longer what the caller needs to know about.
+    const startedAfterSeq = this.rules.loadSeq;
+
     try {
       if (await this.loadRulesFromCache()) {
         return;
@@ -294,11 +311,16 @@ export class FlagManager {
 
       await this.loadRulesFromApi();
     } catch (error) {
+      const superseded = this.rules.appliedSeq > startedAfterSeq;
+
       if (this.rules.flags === null) {
         this.discardRules();
       }
 
-      this.rules.loadError = toError(error);
+      if (!superseded) {
+        this.rules.loadError = toError(error);
+      }
+
       this.retryReloadSoon();
       throw error;
     }

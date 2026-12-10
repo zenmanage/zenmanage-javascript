@@ -212,3 +212,57 @@ describe('FlagManager.getLoadError()', () => {
     expect(manager.withContext(Context.single('user', 'u2')).getLoadError()).toBe(state.failure);
   });
 });
+
+describe('FlagManager.getLoadError() with unusual failures and overlapping loads', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-10T12:00:00Z').getTime());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('records a failure that has no string form, and pauses before the next attempt', async () => {
+    const failure = Object.create(null);
+    const cache = createEmptyCache();
+    vi.mocked(cache.get).mockRejectedValue(failure);
+    const apiClient = createApi().apiClient;
+    const manager = createManager(apiClient, cache);
+
+    await expect(manager.all()).resolves.toEqual([]);
+    await manager.all();
+
+    expect(manager.getLoadError()).toBeInstanceOf(Error);
+    expect(cache.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a failure of a slow reload when a refreshRules() that started later has applied', async () => {
+    let failSlowLoad!: (error: Error) => void;
+    let calls = 0;
+    const apiClient = {
+      getRules: vi.fn(async () => {
+        calls++;
+
+        if (calls === 1) {
+          return new Promise<never>((_, reject) => {
+            failSlowLoad = reject;
+          });
+        }
+
+        return { version: '2026-02-24', flags: [buildFlag({ key: 'a' })] };
+      }),
+      reportUsage: vi.fn(async () => {}),
+    } as unknown as ApiClient;
+    const manager = createManager(apiClient);
+
+    const slow = manager.all();
+    await vi.waitFor(() => expect(apiClient.getRules).toHaveBeenCalledTimes(1));
+    await manager.refreshRules();
+    failSlowLoad(new FetchRulesError('API answered 500'));
+    await slow;
+
+    expect(manager.getLoadError()).toBeNull();
+    expect((await manager.all()).map((flag) => flag.getKey())).toEqual(['a']);
+  });
+});
