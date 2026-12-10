@@ -224,17 +224,15 @@ describe('FlagManager.getLoadError() with unusual failures and overlapping loads
   });
 
   it('records a failure that has no string form, and pauses before the next attempt', async () => {
-    const failure = Object.create(null);
-    const cache = createEmptyCache();
-    vi.mocked(cache.get).mockRejectedValue(failure);
-    const apiClient = createApi().apiClient;
-    const manager = createManager(apiClient, cache);
+    const { state, apiClient } = createApi();
+    state.failure = Object.create(null);
+    const manager = createManager(apiClient);
 
     await expect(manager.all()).resolves.toEqual([]);
     await manager.all();
 
     expect(manager.getLoadError()).toBeInstanceOf(Error);
-    expect(cache.get).toHaveBeenCalledTimes(1);
+    expect(apiClient.getRules).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a failure of a slow reload when a refreshRules() that started later has applied', async () => {
