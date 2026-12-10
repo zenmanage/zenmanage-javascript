@@ -328,11 +328,22 @@ export class FlagManager {
 
   /**
    * Load rules from the cache. Returns false if there is nothing usable
-   * there, so the caller goes on to the API.
+   * there, so the caller goes on to the API. A cache that can't be read
+   * (a storage error, say) counts as an empty one: the cache only saves an
+   * API request, so it must not stop the rules from loading.
    */
   private async loadRulesFromCache(): Promise<boolean> {
     const seq = ++this.rules.loadSeq;
-    const cached = await this.cache.get(CACHE_KEY);
+    let cached: string | null;
+
+    try {
+      cached = await this.cache.get(CACHE_KEY);
+    } catch (error) {
+      this.logger.warn('Failed to read cached rules, loading them from the API', {
+        error: toError(error).message,
+      });
+      return false;
+    }
 
     if (cached === null) {
       return false;
