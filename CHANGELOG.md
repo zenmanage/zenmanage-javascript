@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-10
+
+### Added
+
+- `FlagManager.getLoadError()` returns why the last rules load failed, or `null` if it didn't. `all()` and `single()` still don't throw when the rules can't be loaded (`single()` returns the default you gave it), so before this a failed load looked the same as an environment with no flags. The error stays until a load succeeds, so you can read it after any call, and a manager made with `withContext()` or `withDefaults()` reports the same error as the one it came from. It also reports a reload that failed while the previous rules are still being served.
+
+### Fixed
+
+- A cache that can't be read no longer stops the rules from loading. Before, when the cache's `get()` rejected (for example because `AsyncStorage.getItem` failed in a React Native app), the SDK made no rules request, so `single()` served your default even though the API was reachable, and kept doing so for as long as the cache kept failing. A cache that can't be read now counts as an empty one: the SDK logs a warning and loads the rules from the API. A cache that can't be written to already didn't fail the load.
+
 ## [5.1.0] - 2026-12-06
 
 ### Changed
