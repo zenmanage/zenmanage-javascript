@@ -36,6 +36,20 @@ function isKnownFlagType(type: unknown): type is FlagType {
   return KNOWN_FLAG_TYPES.has(type as FlagType);
 }
 
+function toError(error: unknown): Error {
+  if (error instanceof Error) {
+    return error;
+  }
+
+  // A custom cache can reject with anything, including a value that has no
+  // string form (`Object.create(null)`). Recording the failure must not throw.
+  try {
+    return new Error(String(error));
+  } catch {
+    return new Error('Failed to load rules');
+  }
+}
+
 /**
  * The rules in memory, and everything that goes with them. One instance is
  * shared by a manager and every copy made from it (`withContext()`,
@@ -53,6 +67,8 @@ class RulesState {
   loadSeq = 0;
   /** The number of the load whose rules are in memory. A load that started earlier is dropped. */
   appliedSeq = 0;
+  /** Why the last load failed, until a load succeeds. See `getLoadError()`. */
+  loadError: Error | null = null;
 }
 
 /**
@@ -165,6 +181,25 @@ export class FlagManager {
   }
 
   /**
+   * Why the last attempt to load the rules failed, or `null` if it didn't
+   * (or hasn't run yet). `all()` and `single()` never throw because the
+   * rules couldn't be loaded: `all()` returns no flags, and `single()`
+   * returns the caller's default (or throws "Flag not found" if it was
+   * given none). So this is how a caller tells a failed load from an
+   * environment with no flags. The error stays until a load
+   * succeeds, so a read before the next attempt (there is a pause after a
+   * failure, see `RELOAD_RETRY_SECONDS`) returns the same error object, and
+   * callers can use that to report each failure once. Shared with every copy
+   * of this manager, like the rules.
+   *
+   * It also reports a reload that failed while the previous rules are still
+   * being served: the rules in use are then stale, not missing.
+   */
+  getLoadError(): Error | null {
+    return this.rules.loadError;
+  }
+
+  /**
    * Report flag usage to the API
    */
   async reportUsage(key: string, context?: Context, defaultValue?: FlagValue): Promise<void> {
@@ -210,6 +245,7 @@ export class FlagManager {
     } catch (error) {
       // An explicit refresh that fails must not leave the old rules queryable
       this.discardRules();
+      this.rules.loadError = toError(error);
       this.retryReloadSoon();
       throw error;
     }
@@ -230,7 +266,7 @@ export class FlagManager {
       await this.ensureRulesLoaded();
     } catch (error) {
       this.logger.warn('Failed to load rules, falling back to configured defaults', {
-        error: error instanceof Error ? error.message : String(error),
+        error: toError(error).message,
       });
     }
   }
@@ -263,6 +299,11 @@ export class FlagManager {
    * into its default) and wait a short while before trying again.
    */
   private async reloadRules(): Promise<void> {
+    // A load that applied after this one started has newer rules in memory
+    // (a `refreshRules()` that finished first, for example), so this one's
+    // failure is no longer what the caller needs to know about.
+    const startedAfterSeq = this.rules.loadSeq;
+
     try {
       if (await this.loadRulesFromCache()) {
         return;
@@ -270,8 +311,14 @@ export class FlagManager {
 
       await this.loadRulesFromApi();
     } catch (error) {
+      const superseded = this.rules.appliedSeq > startedAfterSeq;
+
       if (this.rules.flags === null) {
         this.discardRules();
+      }
+
+      if (!superseded) {
+        this.rules.loadError = toError(error);
       }
 
       this.retryReloadSoon();
@@ -281,11 +328,22 @@ export class FlagManager {
 
   /**
    * Load rules from the cache. Returns false if there is nothing usable
-   * there, so the caller goes on to the API.
+   * there, so the caller goes on to the API. A cache that can't be read
+   * (a storage error, say) counts as an empty one: the cache only saves an
+   * API request, so it must not stop the rules from loading.
    */
   private async loadRulesFromCache(): Promise<boolean> {
     const seq = ++this.rules.loadSeq;
-    const cached = await this.cache.get(CACHE_KEY);
+    let cached: string | null;
+
+    try {
+      cached = await this.cache.get(CACHE_KEY);
+    } catch (error) {
+      this.logger.warn('Failed to read cached rules, loading them from the API', {
+        error: toError(error).message,
+      });
+      return false;
+    }
 
     if (cached === null) {
       return false;
@@ -331,6 +389,7 @@ export class FlagManager {
 
     const parsed = this.parseFlags(flagsData);
     this.rules.appliedSeq = seq;
+    this.rules.loadError = null;
     this.rules.flags = parsed.flags;
     this.rules.flagsByKey = parsed.flagsByKey;
     return true;
