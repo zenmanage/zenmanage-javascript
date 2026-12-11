@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.1] - 2026-12-11
+
+### Changed
+
+- Updated the development dependency `prettier` (3.10.1 to 3.10.2), and the `actions/setup-node` (7.1.0 to 7.2.0) and `JS-DevTools/npm-publish` (4.1.5 to 4.1.6) actions that CI and publishing use. These updates don't change the code or what you install.
+
 ## [5.2.0] - 2026-12-10
 
 ### Added
