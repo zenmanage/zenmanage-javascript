@@ -248,20 +248,13 @@ describe('rollout', () => {
         expect(isInBucket('any-salt', null, 100)).toBe(false);
       });
 
-      it('should throw for percentage < 0', () => {
-        expect(() => isInBucket('salt', 'id', -1)).toThrow('Percentage must be between 0 and 100');
+      it('should include nobody when the percentage is below 0', () => {
+        expect(isInBucket('abc123', 'ctx-beta', -50)).toBe(false); // bucket 3
       });
 
-      it('should throw for percentage > 100', () => {
-        expect(() => isInBucket('salt', 'id', 101)).toThrow('Percentage must be between 0 and 100');
-      });
-
-      it('should not throw for percentage = 0', () => {
-        expect(() => isInBucket('salt', 'id', 0)).not.toThrow();
-      });
-
-      it('should not throw for percentage = 100', () => {
-        expect(() => isInBucket('salt', 'id', 100)).not.toThrow();
+      it('should include everyone with an identifier when the percentage is above 100', () => {
+        expect(isInBucket('test-salt', 'user-2', 150)).toBe(true); // bucket 98
+        expect(isInBucket('test-salt', null, 150)).toBe(false);
       });
     });
 

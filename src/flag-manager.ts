@@ -36,6 +36,15 @@ function isKnownFlagType(type: unknown): type is FlagType {
   return KNOWN_FLAG_TYPES.has(type as FlagType);
 }
 
+/**
+ * Whether a target holds a value to serve. The API sends `target: []` for a
+ * flag with no published value, and a damaged file may have no target at all.
+ */
+function hasValue(target: FlagTarget | undefined): boolean {
+  const value: unknown = target?.value?.value;
+  return typeof value === 'object' && value !== null && Object.keys(value).length > 0;
+}
+
 function toError(error: unknown): Error {
   if (error instanceof Error) {
     return error;
@@ -98,7 +107,9 @@ export class FlagManager {
     await this.loadFlagsOrFallBackToDefaults();
 
     const flags = this.rules.flags || [];
-    return flags.map((flag) => this.evaluateFlag(flag));
+    return flags
+      .map((flag) => this.evaluateFlag(flag))
+      .filter((flag): flag is Flag => flag !== null);
   }
 
   /**
@@ -108,8 +119,10 @@ export class FlagManager {
     await this.loadFlagsOrFallBackToDefaults();
 
     const flag = this.rules.flagsByKey?.get(key);
+    // Null for a flag with no value to serve this context, which is a missing flag
+    const evaluated = flag ? this.evaluateFlag(flag) : null;
 
-    if (flag) {
+    if (evaluated) {
       // Report usage for this flag, including the effective default (inline
       // parameter, falling back to a DefaultsCollection entry) so it's recorded
       // even when the flag was found and evaluated normally
@@ -119,7 +132,7 @@ export class FlagManager {
         this.resolveEffectiveDefault(key, defaultValue)
       );
 
-      return this.evaluateFlag(flag);
+      return evaluated;
     }
 
     // Priority 1: Use inline default parameter if provided
@@ -432,7 +445,8 @@ export class FlagManager {
    * it, and `single()` falls back to the caller-supplied default (or
    * throws "Flag not found" if none was given) rather than returning a
    * mis-parsed value. This keeps every other flag in the payload
-   * unaffected.
+   * unaffected. A flag with no value to serve, in its own target or in a
+   * rollout's, is skipped the same way.
    *
    * Also builds the `flagsByKey` index used by `single()`, keeping
    * first-match-wins semantics on duplicate keys to match the previous
@@ -452,6 +466,13 @@ export class FlagManager {
         this.logger.warn('Skipping flag with unrecognized type; caller default will be used', {
           key: flagData?.key,
           type: flagData?.type,
+        });
+        continue;
+      }
+
+      if (!hasValue(flagData.target) && !hasValue(flagData.rollout?.target)) {
+        this.logger.warn('Skipping flag with no value; caller default will be used', {
+          key: flagData.key,
         });
         continue;
       }
@@ -517,13 +538,17 @@ export class FlagManager {
    *
    * When a rollout is active, the SDK determines which target/rules pair to use
    * by bucketing the context identifier against the rollout percentage.
+   *
+   * Returns null when the target that applies has no value: a flag whose only
+   * published value is in a rollout, for a context outside that rollout.
    */
-  private evaluateFlag(flag: Flag): Flag {
+  private evaluateFlag(flag: Flag): Flag | null {
     const rollout = flag.getRollout();
     let target: FlagTarget = flag.getTarget();
     let rules: Rule[] = flag.getRules();
 
-    if (rollout) {
+    // A rollout with no value of its own is ignored, rules and all
+    if (rollout && hasValue(rollout.target)) {
       // Rollout is active — determine which target to use via bucketing
       const contextIdentifier = this.context.getIdentifier() ?? null;
       const inBucket = isInBucket(rollout.salt, contextIdentifier, rollout.percentage);
@@ -534,6 +559,10 @@ export class FlagManager {
         rules = rollout.rules || [];
       }
       // Otherwise keep the fallback target & rules already selected above
+    }
+
+    if (!hasValue(target)) {
+      return null;
     }
 
     if (rules.length > 0) {
