@@ -39,8 +39,10 @@ function isKnownFlagType(type: unknown): type is FlagType {
 /**
  * Whether a target holds a value to serve. The API sends `target: []` for a
  * flag with no published value, and a damaged file may have no target at all.
+ * The parameter is looser than `FlagTarget` because it describes what can be in
+ * the file, not what should be.
  */
-function hasValue(target: FlagTarget | undefined): boolean {
+function hasValue(target: { value?: { value?: unknown } } | undefined): boolean {
   const value: unknown = target?.value?.value;
   return typeof value === 'object' && value !== null && Object.keys(value).length > 0;
 }

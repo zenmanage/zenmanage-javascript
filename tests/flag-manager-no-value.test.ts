@@ -73,6 +73,19 @@ describe('FlagManager with a flag that has no value', () => {
     });
   });
 
+  // The API sends no rules with an empty target, so this is a damaged file. The flag still has
+  // no value of its own, so a rule doesn't bring it back for the contexts it matches.
+  it.each(['user-0', 'user-2'])('stays missing for %s when the file has a rule', async (id) => {
+    const rule = {
+      criteria: { attribute: 'context', operator: 'equal', value: 'user-0' },
+      value: { value: { boolean: true } },
+    };
+    const manager = managerFor([{ ...flagWithout('ruled', []), rules: [rule] }], id);
+
+    expect((await manager.single('ruled', false)).isEnabled()).toBe(false);
+    expect(await manager.all()).toEqual([]);
+  });
+
   // The API sends this for a flag whose first published value is rolling out
   describe('with an active rollout', () => {
     // user-0 is in bucket 34 and user-2 in bucket 98 of 'test-salt'
