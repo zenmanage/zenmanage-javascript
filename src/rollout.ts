@@ -83,7 +83,8 @@ export function crc32b(input: string): number {
  *
  * @param salt - Random string unique to the rollout, used as the hash seed
  * @param contextIdentifier - The context identifier (e.g., user ID). Null means not in bucket.
- * @param percentage - The rollout percentage (0–100)
+ * @param percentage - The rollout percentage (0–100). A value below 0 counts as 0 and one above
+ *   100 as 100, so a rules file with an odd percentage still evaluates.
  * @returns Whether the context is in the rollout bucket
  */
 export function isInBucket(
@@ -91,10 +92,6 @@ export function isInBucket(
   contextIdentifier: string | null | undefined,
   percentage: number
 ): boolean {
-  if (percentage < 0 || percentage > 100) {
-    throw new Error('Percentage must be between 0 and 100');
-  }
-
   if (contextIdentifier == null) {
     return false;
   }
@@ -102,5 +99,6 @@ export function isInBucket(
   const hash = crc32b(salt + ':' + contextIdentifier);
   const bucket = hash % 100;
 
+  // Buckets run from 0 to 99, so this already treats 150 as 100 and -50 as 0
   return bucket < percentage;
 }

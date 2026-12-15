@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.2] - 2026-12-14
+
+### Fixed
+
+- A flag with no value in the rules file (`target: []`, which the API sends for a flag with no published value, or no `target` at all) is now treated as missing: `single()` serves your default and `all()` leaves it out. Before, reading it threw `TypeError: Cannot read properties of undefined`, even when you gave a default. A flag whose only published value is rolling out still serves that value to contexts inside the rollout.
+- A rollout percentage outside 0 to 100 no longer throws `Percentage must be between 0 and 100`. Below 0 means nobody is in the rollout, and above 100 means everyone with an identifier. Before, one such flag made `single()` reject even with a default, and made `all()` reject for every flag. `isInBucket()` follows the same rule.
+
 ## [5.2.1] - 2026-12-11
 
 ### Changed
