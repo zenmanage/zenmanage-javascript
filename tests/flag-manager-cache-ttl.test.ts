@@ -17,7 +17,7 @@ import { createMockLogger, createEmptyCache, buildFlag } from './test-utils';
 
 const TTL_SECONDS = 60;
 const RETRY_SECONDS = 30;
-const CACHE_KEY = 'zenmanage_rules';
+const CACHE_KEY = 'zenmanage_rules_v2';
 
 function stringFlag(value: string): FlagData {
   return buildFlag({

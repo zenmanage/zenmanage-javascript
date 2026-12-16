@@ -39,4 +39,5 @@ export type {
   Rule,
   RuleCondition,
   RulesResponse,
+  IdentifierHash,
 } from './types';

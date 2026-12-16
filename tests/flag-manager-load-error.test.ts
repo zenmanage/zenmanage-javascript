@@ -153,7 +153,7 @@ describe('FlagManager.getLoadError()', () => {
     await manager.all();
 
     await cache.set(
-      'zenmanage_rules',
+      'zenmanage_rules_v2',
       JSON.stringify({ version: '2026-02-24', flags: [buildFlag({ key: 'a' })] }),
       TTL_SECONDS
     );
