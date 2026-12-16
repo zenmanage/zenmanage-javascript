@@ -34,7 +34,7 @@ export function createEmptyCache(): Cache {
  */
 export function createCacheWithFlags(flags: FlagData[]): Cache {
   const data: Record<string, string> = {
-    zenmanage_rules: JSON.stringify({ version: '2026-02-24', flags }),
+    zenmanage_rules_v2: JSON.stringify({ version: '2026-02-24', flags }),
   };
 
   return {

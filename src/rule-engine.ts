@@ -1,4 +1,5 @@
 import type { Context } from './context';
+import { rawIdentifiers, type IdentifierMatcher } from './identifier-hash';
 import type { Rule, RuleCondition, RuleContextTarget } from './types';
 
 /**
@@ -34,11 +35,18 @@ export class RuleEngine {
   /**
    * Evaluate rules against a context
    * Returns the matching rule or null if no rules match
+   *
+   * @param matcher - How the rules file lists identifiers, see `identifierMatcher()`. Left
+   *   out, they are compared as they are.
    */
-  evaluate(rules: Rule[], context: Context): Rule | null {
+  evaluate(
+    rules: Rule[],
+    context: Context,
+    matcher: IdentifierMatcher = rawIdentifiers
+  ): Rule | null {
     // Rules are evaluated in order - first match wins
     for (const rule of rules) {
-      if (this.evaluateRule(rule, context)) {
+      if (this.evaluateRule(rule, context, matcher)) {
         return rule;
       }
     }
@@ -50,16 +58,16 @@ export class RuleEngine {
    * Evaluate a single rule against context
    * All clauses must match for the rule to match
    */
-  private evaluateRule(rule: Rule, context: Context): boolean {
+  private evaluateRule(rule: Rule, context: Context, matcher: IdentifierMatcher): boolean {
     // Handle both 'clauses' (array) and 'criteria' (single condition)
     if (rule.clauses && rule.clauses.length > 0) {
       // All clauses must match (AND logic)
-      return rule.clauses.every((clause) => this.evaluateClause(clause, context));
+      return rule.clauses.every((clause) => this.evaluateClause(clause, context, matcher));
     }
 
     if (rule.criteria) {
       // Single criteria condition
-      return this.evaluateClause(rule.criteria, context);
+      return this.evaluateClause(rule.criteria, context, matcher);
     }
 
     // No conditions means rule matches
@@ -69,11 +77,15 @@ export class RuleEngine {
   /**
    * Evaluate a single clause against context
    */
-  private evaluateClause(rawClause: RuleCondition, context: Context): boolean {
+  private evaluateClause(
+    rawClause: RuleCondition,
+    context: Context,
+    matcher: IdentifierMatcher
+  ): boolean {
     const clause = this.normalizeCdnClause(rawClause);
 
     if (clause.attribute === 'context' || clause.attribute === 'segment') {
-      return this.evaluateContextClause(clause, context);
+      return this.evaluateContextClause(clause, context, matcher);
     }
 
     const attribute = context.getAttribute(clause.attribute);
@@ -184,9 +196,21 @@ export class RuleEngine {
     return values.length === 0 ? undefined : (values as string[] | RuleContextTarget[]);
   }
 
-  private evaluateContextClause(clause: RuleCondition, context: Context): boolean {
-    const identifier = context.getIdentifier();
-    if (!identifier) {
+  private evaluateContextClause(
+    clause: RuleCondition,
+    context: Context,
+    matcher: IdentifierMatcher
+  ): boolean {
+    // Whether there is an identifier is decided on the raw one, before any hashing
+    const rawIdentifier = context.getIdentifier();
+    if (!rawIdentifier) {
+      return false;
+    }
+
+    // Null when the file's identifiers can't be matched: then no rule on them matches,
+    // negated or not
+    const identifier = matcher(rawIdentifier);
+    if (identifier === null) {
       return false;
     }
 

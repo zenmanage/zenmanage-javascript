@@ -173,9 +173,21 @@ export interface FlagData {
 }
 
 /**
+ * The marker of a rules file whose context and segment rules list identifiers as digests
+ */
+export interface IdentifierHash {
+  /** Names the whole function: the input, the separator and the output encoding */
+  algorithm: string;
+  /** Public, and the same for every flag of an environment */
+  salt: string;
+}
+
+/**
  * API response for rules
  */
 export interface RulesResponse {
   version: string;
   flags: FlagData[];
+  /** Absent when the file lists identifiers as they are */
+  identifier_hash?: IdentifierHash;
 }

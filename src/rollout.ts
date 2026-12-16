@@ -29,7 +29,7 @@ const CRC32_TABLE: Uint32Array = (() => {
  * supports has `TextEncoder` (some React Native engines don't). An unpaired
  * surrogate becomes U+FFFD, as it does with `TextEncoder`.
  */
-function utf8Bytes(input: string): number[] {
+export function utf8Bytes(input: string): number[] {
   const bytes: number[] = [];
 
   for (let i = 0; i < input.length; i++) {

@@ -1,4 +1,12 @@
-import type { Logger, FlagValue, FlagType, FlagData, FlagTarget, Rule } from './types';
+import type {
+  Logger,
+  FlagValue,
+  FlagType,
+  FlagData,
+  FlagTarget,
+  Rule,
+  RulesResponse,
+} from './types';
 import type { Cache } from './cache';
 import { Flag } from './flag';
 import { Context } from './context';
@@ -7,8 +15,18 @@ import { RuleEngine } from './rule-engine';
 import { DefaultsCollection } from './defaults-collection';
 import { EvaluationError } from './errors';
 import { isInBucket } from './rollout';
+import {
+  identifierMatcher,
+  rawIdentifiers,
+  unmatchableIdentifiers,
+  type IdentifierMatcher,
+} from './identifier-hash';
 
-const CACHE_KEY = 'zenmanage_rules';
+/**
+ * Versions that can't match hashed identifiers store their rules under `zenmanage_rules`, so
+ * one of them never reads hashed rules after a downgrade.
+ */
+const CACHE_KEY = 'zenmanage_rules_v2';
 
 /**
  * How long to wait before trying again after rules fail to (re)load. Reading
@@ -70,6 +88,8 @@ function toError(error: unknown): Error {
 class RulesState {
   flags: Flag[] | null = null;
   flagsByKey: Map<string, Flag> | null = null;
+  /** How the file these flags came from lists identifiers. Always replaced with the flags. */
+  identifierMatcher: IdentifierMatcher = rawIdentifiers;
   /** Epoch ms after which the in-memory rules are re-read from the cache, then the API. */
   expireAt = 0;
   /** The reload in progress, so concurrent callers (on any copy) share it. */
@@ -372,7 +392,7 @@ export class FlagManager {
       if (data && Array.isArray(data.flags)) {
         // Rules that a newer load already replaced are dropped, and there is
         // nothing left to load: the newer rules are in memory
-        if (this.useRules(data.flags as FlagData[], seq)) {
+        if (this.useRules(data as RulesResponse, seq)) {
           this.startTtl();
         }
 
@@ -388,25 +408,39 @@ export class FlagManager {
   }
 
   /**
-   * Make these the rules in memory. Assigns `flags` and `flagsByKey` together
-   * so the two can never fall out of sync.
+   * Make this file's rules the ones in memory. Assigns `flags`, `flagsByKey` and
+   * `identifierMatcher` together so they can never fall out of sync: a salt is only
+   * ever used with the flags it came with.
    *
    * `seq` is the number the load took when it started. Rules from a load that
    * started before the one already applied are dropped, so a slow automatic
    * reload can't overwrite what a `refreshRules()` loaded after it started,
    * for the manager and all its copies. Returns whether the rules were applied.
    */
-  private useRules(flagsData: FlagData[], seq: number): boolean {
+  private useRules(file: RulesResponse, seq: number): boolean {
     if (seq < this.rules.appliedSeq) {
       this.logger.debug('Ignoring rules from a load that a newer one replaced');
       return false;
     }
 
-    const parsed = this.parseFlags(flagsData);
+    const parsed = this.parseFlags(file.flags);
+    const matcher = identifierMatcher(file.identifier_hash);
+
+    // Once, not on every reload of the same kind of file
+    if (
+      matcher === unmatchableIdentifiers &&
+      this.rules.identifierMatcher !== unmatchableIdentifiers
+    ) {
+      this.logger.warn(
+        'The rules hash identifiers in a way this SDK version cannot match, so no context or segment rule will match. Update @zenmanage/sdk.'
+      );
+    }
+
     this.rules.appliedSeq = seq;
     this.rules.loadError = null;
     this.rules.flags = parsed.flags;
     this.rules.flagsByKey = parsed.flagsByKey;
+    this.rules.identifierMatcher = matcher;
     return true;
   }
 
@@ -429,6 +463,7 @@ export class FlagManager {
     this.rules.appliedSeq = ++this.rules.loadSeq;
     this.rules.flags = [];
     this.rules.flagsByKey = new Map();
+    this.rules.identifierMatcher = rawIdentifiers;
   }
 
   /**
@@ -501,7 +536,7 @@ export class FlagManager {
       const seq = ++this.rules.loadSeq;
       const response = await this.apiClient.getRules();
 
-      if (!this.useRules(response.flags, seq)) {
+      if (!this.useRules(response, seq)) {
         // A newer load replaced these rules while they were in flight. Its
         // rules are the ones to keep in memory and in the cache.
         return;
@@ -569,7 +604,11 @@ export class FlagManager {
 
     if (rules.length > 0) {
       // Evaluate rules against context
-      const matchedRule = this.ruleEngine.evaluate(rules, this.context);
+      const matchedRule = this.ruleEngine.evaluate(
+        rules,
+        this.context,
+        this.rules.identifierMatcher
+      );
 
       if (matchedRule) {
         // Matched rule's value overrides the selected target's value

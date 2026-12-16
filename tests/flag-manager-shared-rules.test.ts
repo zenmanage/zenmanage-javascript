@@ -351,7 +351,7 @@ describe('FlagManager copies share the rules', () => {
       pending[0].resolve('older');
       await first;
 
-      const cached = JSON.parse((await cache.get('zenmanage_rules')) as string);
+      const cached = JSON.parse((await cache.get('zenmanage_rules_v2')) as string);
       expect(cached.flags[0].target.value.value.string).toBe('newer');
     });
 
