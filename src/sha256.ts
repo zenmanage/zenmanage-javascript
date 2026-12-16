@@ -46,31 +46,39 @@ function pad(input: string): DataView {
 export function sha256Hex(input: string): string {
   const message = pad(input);
   // The initial hash: the fractional parts of the square roots of the first 8 primes
-  const hash = new Uint32Array([
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-  ]);
-  const schedule = new Uint32Array(64);
+  let hash = Uint32Array.of(
+    0x6a09e667,
+    0xbb67ae85,
+    0x3c6ef372,
+    0xa54ff53a,
+    0x510e527f,
+    0x9b05688c,
+    0x1f83d9ab,
+    0x5be0cd19
+  );
+  // The 64 words of the message schedule. A DataView keeps the low 32 bits of what it stores.
+  const schedule = new DataView(new ArrayBuffer(256));
+  const scheduled = (round: number): number => schedule.getUint32(round * 4);
 
   for (let block = 0; block < message.byteLength; block += 64) {
     for (let i = 0; i < 16; i++) {
-      schedule[i] = message.getUint32(block + i * 4);
+      schedule.setUint32(i * 4, message.getUint32(block + i * 4));
     }
 
     for (let i = 16; i < 64; i++) {
-      const early = schedule[i - 15];
-      const late = schedule[i - 2];
+      const early = scheduled(i - 15);
+      const late = scheduled(i - 2);
       const s0 = rotateRight(early, 7) ^ rotateRight(early, 18) ^ (early >>> 3);
       const s1 = rotateRight(late, 17) ^ rotateRight(late, 19) ^ (late >>> 10);
-      // A Uint32Array element keeps the low 32 bits of what is stored in it
-      schedule[i] = schedule[i - 16] + s0 + schedule[i - 7] + s1;
+      schedule.setUint32(i * 4, scheduled(i - 16) + s0 + scheduled(i - 7) + s1);
     }
 
     let [a, b, c, d, e, f, g, h] = hash;
 
-    for (let i = 0; i < 64; i++) {
+    ROUND_CONSTANTS.forEach((constant, i) => {
       const sum1 = rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25);
       const choice = (e & f) ^ (~e & g);
-      const first = (h + sum1 + choice + ROUND_CONSTANTS[i] + schedule[i]) >>> 0;
+      const first = (h + sum1 + choice + constant + scheduled(i)) >>> 0;
       const sum0 = rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22);
       const majority = (a & b) ^ (a & c) ^ (b & c);
 
@@ -82,11 +90,10 @@ export function sha256Hex(input: string): string {
       c = b;
       b = a;
       a = (first + sum0 + majority) >>> 0;
-    }
-
-    [a, b, c, d, e, f, g, h].forEach((word, i) => {
-      hash[i] += word;
     });
+
+    const [h0, h1, h2, h3, h4, h5, h6, h7] = hash;
+    hash = Uint32Array.of(h0 + a, h1 + b, h2 + c, h3 + d, h4 + e, h5 + f, h6 + g, h7 + h);
   }
 
   return Array.from(hash, (word) => word.toString(16).padStart(8, '0')).join('');
