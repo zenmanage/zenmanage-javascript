@@ -51,6 +51,37 @@ export class Flag {
   }
 
   /**
+   * Whether the flag holds a value of its own type to serve.
+   *
+   * A value in a wrapper this release doesn't know (`{ duration: 'PT5S' }` in a string
+   * flag), a value of another type, and a json value that isn't an object or an array are
+   * not readable. The accessors below don't check this: the flag manager does, after the
+   * rollout and the rules have chosen the value.
+   */
+  hasReadableValue(): boolean {
+    // Typed as loosely as a rules file can be damaged: a rule with no value, say, gives a target with none
+    const target: { value?: { value?: unknown } } = this.target;
+    const value = target.value?.value;
+    if (typeof value !== 'object' || value === null) {
+      return false;
+    }
+
+    const wrapper = value as Record<string, unknown>;
+    switch (this.type) {
+      case 'boolean':
+        return typeof wrapper.boolean === 'boolean';
+      case 'string':
+        return typeof wrapper.string === 'string';
+      case 'number':
+        return typeof wrapper.number === 'number';
+      case 'json':
+        return typeof wrapper.json === 'object' && wrapper.json !== null;
+      default:
+        return false;
+    }
+  }
+
+  /**
    * Check if this flag is of type boolean and is enabled (true)
    */
   isEnabled(): boolean {
