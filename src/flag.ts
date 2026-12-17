@@ -59,7 +59,9 @@ export class Flag {
    * rollout and the rules have chosen the value.
    */
   hasReadableValue(): boolean {
-    const value: unknown = this.target.value?.value;
+    // Typed as loosely as a rules file can be damaged: a rule with no value, say, gives a target with none
+    const target: { value?: { value?: unknown } } = this.target;
+    const value = target.value?.value;
     if (typeof value !== 'object' || value === null) {
       return false;
     }
