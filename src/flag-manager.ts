@@ -576,8 +576,9 @@ export class FlagManager {
    * When a rollout is active, the SDK determines which target/rules pair to use
    * by bucketing the context identifier against the rollout percentage.
    *
-   * Returns null when the target that applies has no value: a flag whose only
-   * published value is in a rollout, for a context outside that rollout.
+   * Returns null when the value that applies can't be served: a flag whose only
+   * published value is in a rollout, for a context outside that rollout, or a value
+   * this SDK release can't read (see `Flag.hasReadableValue()`).
    */
   private evaluateFlag(flag: Flag): Flag | null {
     const rollout = flag.getRollout();
@@ -622,7 +623,7 @@ export class FlagManager {
       }
     }
 
-    return new Flag(
+    const evaluated = new Flag(
       flag.getVersion(),
       flag.getType(),
       flag.getKey(),
@@ -630,6 +631,19 @@ export class FlagManager {
       target,
       rules
     );
+
+    // Checked after the rollout and the rules have chosen the value. A context that is
+    // served a value this release can't read gets the flag as missing: it is not served
+    // the rule after it, or the flag's own value. Every other context is served as before.
+    if (!evaluated.hasReadableValue()) {
+      this.logger.debug(
+        "Flag has a value this SDK release can't read for this context; treating it as missing",
+        { key: flag.getKey() }
+      );
+      return null;
+    }
+
+    return evaluated;
   }
 
   /**
