@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.3.1] - 2026-12-20
+
 ### Fixed
 
 - A flag whose value the SDK can't read is now treated as missing. A string flag whose value is `{ "duration": "PT5S" }` made `single()` serve `""`, and `all()` list it, instead of your default. Now `single()` serves your default and `all()` leaves the flag out. That also covers a value of another type, a value of the wrong shape, and a json flag whose value is a bare scalar. The value is checked after the rollout and the rules have chosen it, so this holds for the flag's own value, for the value of a rule that matches and for the rollout's value. Only a context that is served such a value is affected: it is not served the rule after it or the flag's own value, and every other context is served as before. A flag with an unreadable own value still serves a readable value from a matching rule or rollout. The flag's key is logged at debug level. (ZEN-2725)
+
+### Changed
+
+- Updated the development dependencies `eslint` (10.16.0 to 10.17.0), `eslint-config-prettier` (10.1.9 to 10.2.0), `@typescript-eslint/eslint-plugin` (8.74.0 to 8.75.0), `@typescript-eslint/parser` (8.74.0 to 8.76.0) and `@types/node` (26.6.11 to 26.6.12). These updates don't change the code or what you install.
 
 ## [5.3.0] - 2026-12-15
 
