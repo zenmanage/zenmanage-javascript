@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `all()` now serves your defaults when the rules can't be loaded, as `single()` does. It returns a flag for each entry of the `DefaultsCollection` you gave `withDefaults()`, with the type and value `single()` serves for that key, or an empty list if you gave none. The same goes after a `refreshRules()` that fails, because it drops the rules. Before, `all()` returned an empty list even with a collection. Nothing changes while the SDK has rules, from this load or an earlier one: `all()` lists only the flags they hold, and rules with no flags still give an empty list. If your code took an empty list to mean that the load failed, read `getLoadError()` instead. (ZEN-2547)
+- A `refreshRules()` that works is no longer ignored when the first load fails while it runs. Before, the SDK dropped the rules it had just fetched and served defaults until the next attempt, up to 30 seconds later. (ZEN-2547)
+
 ## [5.3.2] - 2026-12-27
 
 ### Changed

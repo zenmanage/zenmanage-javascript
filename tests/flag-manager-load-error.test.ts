@@ -263,4 +263,47 @@ describe('FlagManager.getLoadError() with unusual failures and overlapping loads
     expect(manager.getLoadError()).toBeNull();
     expect((await manager.all()).map((flag) => flag.getKey())).toEqual(['a']);
   });
+
+  it.each([
+    ['the first load fails', false],
+    ['the first load fails, after another refreshRules() did', true],
+  ])('keeps the rules of a refreshRules() under way when %s', async (_title, refreshFails) => {
+    const pending: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
+    const apiClient = {
+      getRules: vi.fn(
+        () =>
+          new Promise((resolve, reject) => {
+            pending.push({
+              resolve: () => resolve({ version: '2026-02-24', flags: [buildFlag({ key: 'a' })] }),
+              reject,
+            });
+          })
+      ),
+      reportUsage: vi.fn(async () => {}),
+    } as unknown as ApiClient;
+    const manager = createManager(apiClient);
+    const requested = (count: number) =>
+      vi.waitFor(() => expect(apiClient.getRules).toHaveBeenCalledTimes(count));
+
+    const first = manager.all();
+    await requested(1);
+
+    if (refreshFails) {
+      const failing = manager.refreshRules();
+      await requested(2);
+      pending[1].reject(new FetchRulesError('API answered 500'));
+      await expect(failing).rejects.toThrow('API answered 500');
+    }
+
+    // Starts after the first load, and is still on its way when that load fails
+    const refreshing = manager.refreshRules();
+    await requested(refreshFails ? 3 : 2);
+    pending[0].reject(new FetchRulesError('API answered 500'));
+    await first;
+    pending[pending.length - 1].resolve();
+    await refreshing;
+
+    expect((await manager.all()).map((flag) => flag.getKey())).toEqual(['a']);
+    expect(manager.getLoadError()).toBeNull();
+  });
 });

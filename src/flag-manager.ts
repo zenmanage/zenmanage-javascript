@@ -86,12 +86,19 @@ function toError(error: unknown): Error {
  * many copies evaluate against them.
  */
 class RulesState {
+  /**
+   * Null while there are no rules to answer from: before the first load, and after a load or
+   * refresh that failed and left none. Rules that hold no flags are an empty list.
+   */
   flags: Flag[] | null = null;
   flagsByKey: Map<string, Flag> | null = null;
   /** How the file these flags came from lists identifiers. Always replaced with the flags. */
   identifierMatcher: IdentifierMatcher = rawIdentifiers;
-  /** Epoch ms after which the in-memory rules are re-read from the cache, then the API. */
-  expireAt = 0;
+  /**
+   * Epoch ms after which the rules are read again, from the cache, then the API. Also set after
+   * a failed load, with or without rules in memory, to wait before the next attempt.
+   */
+  expireAt = Number.NEGATIVE_INFINITY;
   /** The reload in progress, so concurrent callers (on any copy) share it. */
   reloading: Promise<void> | null = null;
   /** Numbers each load in the order it started. */
@@ -123,12 +130,22 @@ export class FlagManager {
   }
 
   /**
-   * Get all flags evaluated against the current context
+   * Get all flags evaluated against the current context.
+   *
+   * Never throws because the rules can't be loaded. With no rules to answer from, it returns a
+   * flag for each entry of this manager's `DefaultsCollection`, or an empty list if it has none.
+   * With rules, it returns only the flags they hold: a default is never added for a flag they
+   * lack, and rules that hold no flags give an empty list.
    */
   async all(): Promise<Flag[]> {
     await this.loadFlagsOrFallBackToDefaults();
 
-    const flags = this.rules.flags || [];
+    const { flags } = this.rules;
+
+    if (flags === null) {
+      return this.flagsFromDefaults();
+    }
+
     return flags
       .map((flag) => this.evaluateFlag(flag))
       .filter((flag): flag is Flag => flag !== null);
@@ -218,14 +235,15 @@ export class FlagManager {
   /**
    * Why the last attempt to load the rules failed, or `null` if it didn't
    * (or hasn't run yet). `all()` and `single()` never throw because the
-   * rules couldn't be loaded: `all()` returns no flags, and `single()`
-   * returns the caller's default (or throws "Flag not found" if it was
-   * given none). So this is how a caller tells a failed load from an
-   * environment with no flags. The error stays until a load
-   * succeeds, so a read before the next attempt (there is a pause after a
-   * failure, see `RELOAD_RETRY_SECONDS`) returns the same error object, and
-   * callers can use that to report each failure once. Shared with every copy
-   * of this manager, like the rules.
+   * rules couldn't be loaded: `all()` returns the manager's
+   * `DefaultsCollection` as flags (none if it has no collection), and
+   * `single()` returns the caller's default (or throws "Flag not found" if
+   * it was given none). So this is how a caller tells a failed load from a
+   * load that worked. The error stays until a load succeeds, so a read
+   * before the next attempt (there is a pause after a failure, see
+   * `RELOAD_RETRY_SECONDS`) returns the same error object, and callers can
+   * use that to report each failure once. Shared with every copy of this
+   * manager, like the rules.
    *
    * It also reports a reload that failed while the previous rules are still
    * being served: the rules in use are then stale, not missing.
@@ -287,8 +305,8 @@ export class FlagManager {
   }
 
   /**
-   * Ensure rules are loaded, falling back to an empty flag set (so callers fall
-   * through to their own default handling) if rule-loading fails outright —
+   * Ensure rules are loaded, carrying on without them (so callers fall through
+   * to their own default handling) if rule-loading fails outright —
    * e.g. an unreachable API or an invalid/misconfigured environment token.
    *
    * Used by all()/single() so a client that can't resolve its environment still
@@ -310,12 +328,14 @@ export class FlagManager {
    * Ensure rules are loaded and still within `cacheTtl`. Rules already in
    * memory are used as-is until they expire, with no cache or API read per
    * evaluation; after that they are re-read from the cache, then the API.
-   * Callers that arrive while a reload is running share it.
+   * During the wait after a failed load there may be no rules in memory, and
+   * that is left as it is too. Callers that arrive while a reload is running
+   * share it.
    */
   private async ensureRulesLoaded(): Promise<void> {
     const rules = this.rules;
 
-    if (rules.flags !== null && Date.now() <= rules.expireAt) {
+    if (Date.now() <= rules.expireAt) {
       return;
     }
 
@@ -347,10 +367,6 @@ export class FlagManager {
       await this.loadRulesFromApi();
     } catch (error) {
       const superseded = this.rules.appliedSeq > startedAfterSeq;
-
-      if (this.rules.flags === null) {
-        this.discardRules();
-      }
 
       if (!superseded) {
         this.rules.loadError = toError(error);
@@ -461,8 +477,8 @@ export class FlagManager {
    */
   private discardRules(): void {
     this.rules.appliedSeq = ++this.rules.loadSeq;
-    this.rules.flags = [];
-    this.rules.flagsByKey = new Map();
+    this.rules.flags = null;
+    this.rules.flagsByKey = null;
     this.rules.identifierMatcher = rawIdentifiers;
   }
 
@@ -644,6 +660,24 @@ export class FlagManager {
     }
 
     return evaluated;
+  }
+
+  /**
+   * The `DefaultsCollection` as flags, each the one `single()` serves for its key. An entry set
+   * to `undefined` has no value to serve, so it is left out.
+   */
+  private flagsFromDefaults(): Flag[] {
+    const flags: Flag[] = [];
+
+    for (const key of this.defaults.keys()) {
+      const value = this.defaults.get(key);
+
+      if (value !== undefined) {
+        flags.push(this.createFlagFromDefault(key, value));
+      }
+    }
+
+    return flags;
   }
 
   /**
