@@ -3,6 +3,7 @@ import { FlagManager } from '../src/flag-manager';
 import { RuleEngine } from '../src/rule-engine';
 import { InMemoryCache } from '../src/cache';
 import { Context } from '../src/context';
+import { DefaultsCollection } from '../src/defaults-collection';
 import { FetchRulesError } from '../src/errors';
 import type { ApiClient } from '../src/api-client';
 import type { Cache } from '../src/cache';
@@ -306,4 +307,57 @@ describe('FlagManager.getLoadError() with unusual failures and overlapping loads
     expect((await manager.all()).map((flag) => flag.getKey())).toEqual(['a']);
     expect(manager.getLoadError()).toBeNull();
   });
+
+  it.each([
+    ['there are no rules yet', false],
+    ['rules from an earlier load are held', true],
+  ])(
+    'keeps the rules of a refreshRules() when a load that started later fails first and %s',
+    async (_title, hasRules) => {
+      const pending: Array<{ resolve: (key: string) => void; reject: (error: Error) => void }> = [];
+      const apiClient = {
+        getRules: vi.fn(
+          () =>
+            new Promise((resolve, reject) => {
+              pending.push({
+                resolve: (key) => resolve({ version: '2026-02-24', flags: [buildFlag({ key })] }),
+                reject,
+              });
+            })
+        ),
+        reportUsage: vi.fn(async () => {}),
+      } as unknown as ApiClient;
+      const manager = createManager(apiClient).withDefaults(
+        DefaultsCollection.fromObject({ fallback: true })
+      );
+      const keys = async () => (await manager.all()).map((flag) => flag.getKey());
+      const requested = (count: number) =>
+        vi.waitFor(() => expect(apiClient.getRules).toHaveBeenCalledTimes(count));
+
+      if (hasRules) {
+        const earlier = manager.all();
+        await requested(1);
+        pending[0].resolve('old');
+        await earlier;
+        vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
+      }
+
+      const before = pending.length;
+      const refreshing = manager.refreshRules();
+      await requested(before + 1);
+      const reading = keys();
+      await requested(before + 2);
+
+      // The later load fetched nothing, so the refresh still brings the newest rules there are
+      pending[before + 1].reject(new FetchRulesError('API answered 500'));
+      expect(await reading).toEqual([hasRules ? 'old' : 'fallback']);
+      expect(manager.getLoadError()?.message).toContain('API answered 500');
+
+      pending[before].resolve('new');
+      await refreshing;
+
+      expect(await keys()).toEqual(['new']);
+      expect(manager.getLoadError()).toBeNull();
+    }
+  );
 });
