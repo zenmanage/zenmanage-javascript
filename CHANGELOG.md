@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.3.2] - 2026-12-27
+
+### Changed
+
+- Updated the development dependencies `@typescript-eslint/eslint-plugin` (8.75.0 to 8.76.0) and `prettier` (3.10.2 to 3.10.3). These updates don't change the code or what you install.
+
 ## [5.3.1] - 2026-12-20
 
 ### Fixed
