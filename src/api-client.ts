@@ -3,6 +3,7 @@ import type { Context } from './context';
 import { FetchRulesError, InvalidRulesError } from './errors';
 import { version as SDK_VERSION } from '../package.json';
 import { SERVER_KEY_PREFIX } from './config';
+import { withTimeout } from './timeout';
 
 /**
  * Metadata response from the API containing CDN information
@@ -286,11 +287,11 @@ export class ApiClient {
   /**
    * Make a request and read its response with `read`, both within one timeout.
    *
-   * The timeout is a race as well as an aborted signal, so it also holds where aborting does
-   * nothing, such as with a `fetch` that ignores its signal. `AbortSignal.timeout()` would be
-   * shorter, but React Native doesn't have it.
+   * `withTimeout()` stops waiting whether or not the signal is heeded, so the timeout also holds
+   * with a `fetch` that ignores it. `AbortSignal.timeout()` would be shorter, but React Native
+   * doesn't have it.
    */
-  private async request<T>(
+  private request<T>(
     name: string,
     url: string,
     options: RequestInit,
@@ -298,25 +299,16 @@ export class ApiClient {
     read: (response: Response) => Promise<T>
   ): Promise<T> {
     const controller = this.createAbortController(url);
-    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(new Error(`${name} timed out after ${timeoutSeconds} seconds`));
-        controller?.abort();
-      }, timeoutSeconds * 1000);
-    });
-
-    try {
-      return await Promise.race([
-        this.fetch(url, controller ? { ...options, signal: controller.signal } : options).then(
-          read
+    return withTimeout(
+      name,
+      timeoutSeconds,
+      async () =>
+        read(
+          await this.fetch(url, controller ? { ...options, signal: controller.signal } : options)
         ),
-        timeout,
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+      () => controller?.abort()
+    );
   }
 
   /**

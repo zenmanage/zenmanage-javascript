@@ -15,6 +15,7 @@ import { RuleEngine } from './rule-engine';
 import { DefaultsCollection } from './defaults-collection';
 import { EvaluationError } from './errors';
 import { isInBucket } from './rollout';
+import { withTimeout } from './timeout';
 import {
   identifierMatcher,
   rawIdentifiers,
@@ -35,6 +36,12 @@ const CACHE_KEY = 'zenmanage_rules_v2';
  * `cacheTtl` for managers configured with a shorter TTL.
  */
 const RELOAD_RETRY_SECONDS = 30;
+
+/**
+ * How long a read or a write of the cache may take. There is one load at a time, so without a
+ * limit a custom cache that never answers would hold up every later load too.
+ */
+const CACHE_TIMEOUT_SECONDS = 5;
 
 /**
  * Flag types this SDK release knows how to evaluate. The API may serve
@@ -419,15 +426,18 @@ export class FlagManager {
 
   /**
    * Load rules from the cache. Returns false if there is nothing usable
-   * there, so the caller goes on to the API. A cache that can't be read
-   * (a storage error, say) counts as an empty one: the cache only saves an
-   * API request, so it must not stop the rules from loading.
+   * there, so the caller goes on to the API. A cache that can't be read (a
+   * storage error, say, or no answer in time) counts as an empty one: the
+   * cache only saves an API request, so it must not stop the rules from
+   * loading.
    */
   private async loadRulesFromCache(): Promise<boolean> {
     let cached: string | null;
 
     try {
-      cached = await this.cache.get(CACHE_KEY);
+      cached = await withTimeout('Cache read', CACHE_TIMEOUT_SECONDS, () =>
+        this.cache.get(CACHE_KEY)
+      );
     } catch (error) {
       this.logger.warn('Failed to read cached rules, loading them from the API', {
         error: toError(error).message,
@@ -559,7 +569,9 @@ export class FlagManager {
     // can't be written to is not a failed load: the next reload just goes
     // to the API again.
     try {
-      await this.cache.set(CACHE_KEY, JSON.stringify(response), this.cacheTtl);
+      await withTimeout('Cache write', CACHE_TIMEOUT_SECONDS, () =>
+        this.cache.set(CACHE_KEY, JSON.stringify(response), this.cacheTtl)
+      );
     } catch (error) {
       this.logger.warn('Failed to cache rules', {
         error: (error as Error).message,

@@ -302,6 +302,8 @@ const config = ConfigBuilder.create()
   .build();
 ```
 
+The cache only saves a request. If a read or a write fails, or takes longer than 5 seconds, the SDK logs a warning and goes on without it.
+
 ### Null Cache (No Caching)
 
 Best for: Testing, debugging

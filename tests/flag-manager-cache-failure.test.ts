@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { FlagManager } from '../src/flag-manager';
 import { RuleEngine } from '../src/rule-engine';
 import { DefaultsCollection } from '../src/defaults-collection';
@@ -9,6 +9,7 @@ import { createMockLogger, buildFlag, buildStringFlag } from './test-utils';
 /**
  * The cache only saves an API request. A cache that can't be read counts as
  * an empty one, and a cache that can't be written to doesn't fail the load.
+ * One that doesn't answer is given 5 seconds, and then counts as either.
  */
 
 function createApi() {
@@ -194,5 +195,91 @@ describe('FlagManager when a refresh is called during a cache read that then fai
     expect(apiClient.getRules).toHaveBeenCalledTimes(2);
     expect((await manager.single('a')).getValue()).toBe('from-refresh');
     expect(manager.getLoadError()).toBeNull();
+  });
+});
+
+describe('FlagManager with a cache that never answers', () => {
+  const never = <T>() => new Promise<T>(() => {});
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('loads the rules from the API after 5 seconds when the read stalls', async () => {
+    const apiClient = createApi();
+    const { manager, logger } = createManager(apiClient, createCache({ get: vi.fn(never<null>) }));
+
+    const reading = manager.all();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(apiClient.getRules).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(reading).resolves.toHaveLength(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Failed to read cached rules, loading them from the API',
+      { error: 'Cache read timed out after 5 seconds' }
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('runs a refresh that was called while the read stalled', async () => {
+    const apiClient = createApi();
+    const { manager } = createManager(apiClient, createCache({ get: vi.fn(never<null>) }));
+
+    const reading = manager.all();
+    const refreshing = manager.refreshRules();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    await expect(refreshing).resolves.toBeUndefined();
+    await expect(reading).resolves.toHaveLength(1);
+    expect(apiClient.getRules).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores what a stalled read answers later', async () => {
+    let answer!: (cached: string) => void;
+    const cache = createCache({
+      get: vi.fn(() => new Promise<string | null>((resolve) => (answer = resolve))),
+    });
+    const { manager } = createManager(createApi(), cache);
+
+    const reading = manager.all();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await reading;
+    answer(JSON.stringify({ version: '1', flags: [buildStringFlag('old', 'old')] }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect((await manager.all()).map((flag) => flag.getKey())).toEqual(['a']);
+  });
+
+  it.each([
+    ['an evaluation', (manager: FlagManager) => manager.all()],
+    ['refreshRules()', (manager: FlagManager) => manager.refreshRules()],
+  ])('ends a load by %s after 5 seconds when the write stalls', async (_title, load) => {
+    const apiClient = createApi();
+    const { manager, logger } = createManager(apiClient, createCache({ set: vi.fn(never<void>) }));
+
+    const loading = load(manager);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await loading;
+
+    await expect(manager.all()).resolves.toHaveLength(1);
+    expect(apiClient.getRules).toHaveBeenCalledTimes(1);
+    expect(manager.getLoadError()).toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith('Failed to cache rules', {
+      error: 'Cache write timed out after 5 seconds',
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves no timer behind when the cache answers', async () => {
+    const { manager } = createManager(createApi(), createCache({}));
+
+    await manager.all();
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

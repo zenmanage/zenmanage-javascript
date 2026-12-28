@@ -451,6 +451,23 @@ describe('One load at a time', () => {
     expect(requests).toHaveLength(1);
   });
 
+  it('serves the defaults at once during the wait, while a refresh is running', async () => {
+    const { requests, manager, settle } = setupHeld();
+    const first = valueOf(manager);
+    await settle();
+    requests[0].fail();
+    await first;
+
+    // The refresh may well fail like the load before it, so no evaluation waits for it
+    const refreshing = manager.refreshRules();
+    expect(await valueOf(manager)).toBe('default');
+    requests[1].answer('v1');
+    await refreshing;
+
+    expect(await valueOf(manager)).toBe('v1');
+    expect(requests).toHaveLength(2);
+  });
+
   it('serves the rules in memory during a refresh, until it brings new ones', async () => {
     const { requests, manager, settle } = setupHeld();
     const first = valueOf(manager);
