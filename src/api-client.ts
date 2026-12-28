@@ -327,8 +327,8 @@ export class ApiClient {
   private createAbortController(url: string): AbortController | null {
     try {
       const controller = new AbortController();
-      const { signal } = new Request(url, { signal: controller.signal });
-      return signal ? controller : null;
+      void new Request(url, { signal: controller.signal });
+      return controller;
     } catch {
       return null;
     }
