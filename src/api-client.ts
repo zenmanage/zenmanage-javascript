@@ -304,7 +304,9 @@ export class ApiClient {
       name,
       timeoutSeconds,
       async () => read(await this.fetchWithSignal(url, options, controller.signal)),
-      () => controller.abort()
+      () => {
+        controller.abort();
+      }
     );
   }
 

@@ -18,6 +18,10 @@ export function withTimeout<T>(
       onTimeout?.();
     }, seconds * 1000);
 
-    working.finally(() => clearTimeout(timer)).then(resolve, reject);
+    working
+      .finally(() => {
+        clearTimeout(timer);
+      })
+      .then(resolve, reject);
   });
 }
