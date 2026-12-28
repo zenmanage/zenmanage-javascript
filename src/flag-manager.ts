@@ -15,6 +15,7 @@ import { RuleEngine } from './rule-engine';
 import { DefaultsCollection } from './defaults-collection';
 import { EvaluationError } from './errors';
 import { isInBucket } from './rollout';
+import { withTimeout } from './timeout';
 import {
   identifierMatcher,
   rawIdentifiers,
@@ -35,6 +36,12 @@ const CACHE_KEY = 'zenmanage_rules_v2';
  * `cacheTtl` for managers configured with a shorter TTL.
  */
 const RELOAD_RETRY_SECONDS = 30;
+
+/**
+ * How long a read or a write of the cache may take. There is one load at a time, so without a
+ * limit a custom cache that never answers would hold up every later load too.
+ */
+const CACHE_TIMEOUT_SECONDS = 5;
 
 /**
  * Flag types this SDK release knows how to evaluate. The API may serve
@@ -87,8 +94,8 @@ function toError(error: unknown): Error {
  */
 class RulesState {
   /**
-   * Null while there are no rules to answer from: before the first load, and after a load or
-   * refresh that failed and left none. Rules that hold no flags are an empty list.
+   * Null while there are no rules to answer from, because no load has worked yet. Rules that
+   * hold no flags are an empty list.
    */
   flags: Flag[] | null = null;
   flagsByKey: Map<string, Flag> | null = null;
@@ -99,12 +106,18 @@ class RulesState {
    * a failed load, with or without rules in memory, to wait before the next attempt.
    */
   expireAt = Number.NEGATIVE_INFINITY;
-  /** The reload in progress, so concurrent callers (on any copy) share it. */
-  reloading: Promise<void> | null = null;
-  /** Numbers each load in the order it started. */
-  loadSeq = 0;
-  /** The number of the load whose rules are in memory. A load that started earlier is dropped. */
-  appliedSeq = 0;
+  /** The load in progress, whoever started it. There is never more than one. */
+  loading: Promise<void> | null = null;
+  /**
+   * The refresh that starts when `loading` ends, shared by every `refreshRules()` called before
+   * it does. See `refreshRules()`.
+   */
+  nextRefresh: Promise<void> | null = null;
+  /**
+   * Set from the start of a refresh until rules are loaded. The cache still holds the rules the
+   * refresh was to replace, so after one that failed the next load goes straight to the API.
+   */
+  refreshDue = false;
   /** Why the last load failed, until a load succeeds. See `getLoadError()`. */
   loadError: Error | null = null;
 }
@@ -138,7 +151,7 @@ export class FlagManager {
    * lack, and rules that hold no flags give an empty list.
    */
   async all(): Promise<Flag[]> {
-    await this.loadFlagsOrFallBackToDefaults();
+    await this.ensureRulesLoaded();
 
     const { flags } = this.rules;
 
@@ -155,7 +168,7 @@ export class FlagManager {
    * Get a single flag by key
    */
   async single(key: string, defaultValue?: FlagValue): Promise<Flag> {
-    await this.loadFlagsOrFallBackToDefaults();
+    await this.ensureRulesLoaded();
 
     const flag = this.rules.flagsByKey?.get(key);
     // Null for a flag with no value to serve this context, which is a missing flag
@@ -219,11 +232,11 @@ export class FlagManager {
   /**
    * Copy this manager. The copy has its own context and defaults but shares
    * the rules state with its source: the parsed rules, when they expire and
-   * any reload in progress. So a server that makes a copy per request parses
+   * any load in progress. So a server that makes a copy per request parses
    * the rules once per cache lifetime instead of once per request, copies
    * that find the rules expired together make one cache and API read between
    * them, and a copy follows the same TTL as its source instead of holding a
-   * snapshot forever. A failed reload leaves every copy with the rules the
+   * snapshot forever. A failed load leaves every copy with the rules the
    * source had.
    */
   private copy(): FlagManager {
@@ -245,8 +258,9 @@ export class FlagManager {
    * use that to report each failure once. Shared with every copy of this
    * manager, like the rules.
    *
-   * It also reports a reload that failed while the previous rules are still
-   * being served: the rules in use are then stale, not missing.
+   * It also reports a reload or a `refreshRules()` that failed while the
+   * previous rules are still being served: the rules in use are then stale,
+   * not missing.
    */
   getLoadError(): Error | null {
     return this.rules.loadError;
@@ -285,43 +299,48 @@ export class FlagManager {
   }
 
   /**
-   * Force refresh rules from the API. The rules are shared with every copy of
-   * this manager (and with the manager it was copied from), so a refresh on
-   * any of them is seen by all of them. A refresh that fails drops the rules
-   * for all of them, so none keeps serving rules the caller asked to replace.
+   * Force refresh rules from the API, without waiting for `cacheTtl` or for the pause after a
+   * failed load. The rules are shared with every copy of this manager (and with the manager it
+   * was copied from), so a refresh on any of them is seen by all of them.
+   *
+   * There is only ever one load at a time. A refresh called during another load starts when that
+   * one ends, and refreshes called while it waits share it. So however many are called together,
+   * each brings rules that were requested after it was called.
+   *
+   * A refresh that fails keeps the rules the SDK already has, and the SDK tries again by itself
+   * 30 seconds later (or after `cacheTtl`, if that is shorter).
+   *
+   * @throws FetchRulesError if the rules can't be fetched. `getLoadError()` returns it too.
    */
   async refreshRules(): Promise<void> {
     this.logger.info('Refreshing rules from API');
+    const { rules } = this;
 
-    try {
-      await this.loadRulesFromApi();
-    } catch (error) {
-      // An explicit refresh that fails must not leave the old rules queryable
-      this.discardRules();
-      this.rules.loadError = toError(error);
-      this.retryReloadSoon();
-      throw error;
+    if (rules.nextRefresh === null) {
+      if (rules.loading === null) {
+        return this.startRefresh();
+      }
+
+      rules.nextRefresh = this.startRefreshAfter(rules.loading);
     }
+
+    return rules.nextRefresh;
   }
 
-  /**
-   * Ensure rules are loaded, carrying on without them (so callers fall through
-   * to their own default handling) if rule-loading fails outright —
-   * e.g. an unreachable API or an invalid/misconfigured environment token.
-   *
-   * Used by all()/single() so a client that can't resolve its environment still
-   * serves caller-supplied defaults instead of throwing. refreshRules() calls
-   * loadRulesFromApi() directly and is unaffected, since an explicit refresh
-   * should surface its own failure to the caller.
-   */
-  private async loadFlagsOrFallBackToDefaults(): Promise<void> {
+  private async startRefreshAfter(loading: Promise<void>): Promise<void> {
     try {
-      await this.ensureRulesLoaded();
-    } catch (error) {
-      this.logger.warn('Failed to load rules, falling back to configured defaults', {
-        error: toError(error).message,
-      });
+      await loading;
+    } catch {
+      // Its own callers know, and the refresh runs either way
     }
+
+    this.rules.nextRefresh = null;
+    await this.startRefresh();
+  }
+
+  private startRefresh(): Promise<void> {
+    this.rules.refreshDue = true;
+    return this.startLoad(() => this.loadRulesFromApi());
   }
 
   /**
@@ -329,66 +348,96 @@ export class FlagManager {
    * memory are used as-is until they expire, with no cache or API read per
    * evaluation; after that they are re-read from the cache, then the API.
    * During the wait after a failed load there may be no rules in memory, and
-   * that is left as it is too. Callers that arrive while a reload is running
-   * share it.
+   * that is left as it is too. Callers that arrive while a load is running
+   * share it, whoever started it.
+   *
+   * Never throws. A load that fails, because of an unreachable API or a
+   * misconfigured environment token, say, has logged why, and `all()` and
+   * `single()` go on with the rules in memory or the caller's defaults.
+   * `refreshRules()` does throw, since an explicit refresh should surface its
+   * own failure to the caller.
    */
   private async ensureRulesLoaded(): Promise<void> {
-    const rules = this.rules;
+    const { rules } = this;
 
     if (Date.now() <= rules.expireAt) {
       return;
     }
 
-    if (rules.reloading === null) {
-      rules.reloading = this.reloadRules().finally(() => {
-        rules.reloading = null;
-      });
+    try {
+      // `nextRefresh` alone is a refresh about to start, now that the load before it has ended
+      await (rules.loading ?? rules.nextRefresh ?? this.startLoad(() => this.reloadRules()));
+    } catch {
+      // `loadFailed()` has logged it, once for everyone who waited
     }
-
-    await rules.reloading;
   }
 
   /**
-   * Load rules from the cache, falling back to the API. If that fails, keep
-   * any rules already in memory (a blip in the API shouldn't turn every flag
-   * into its default) and wait a short while before trying again.
+   * Run a load as the only one. Callers check that no other is running first.
+   */
+  private startLoad(load: () => Promise<void>): Promise<void> {
+    const { rules } = this;
+
+    rules.loading = load()
+      .catch((error) => {
+        this.loadFailed(error);
+        throw error;
+      })
+      .finally(() => {
+        rules.loading = null;
+      });
+
+    return rules.loading;
+  }
+
+  /**
+   * After a failed load, keep any rules already in memory (a blip in the API shouldn't turn
+   * every flag into its default) and wait a short while before trying again, rather than doing
+   * so on the very next evaluation.
+   */
+  private loadFailed(error: unknown): void {
+    const { rules } = this;
+    const loadError = toError(error);
+
+    rules.loadError = loadError;
+    rules.expireAt = Date.now() + Math.min(RELOAD_RETRY_SECONDS, this.cacheTtl) * 1000;
+
+    const served =
+      rules.flags === null
+        ? 'falling back to configured defaults'
+        : 'keeping the rules already in memory';
+    this.logger.warn(`Failed to load rules, ${served}`, { error: loadError.message });
+  }
+
+  /**
+   * Load rules from the cache, falling back to the API.
    */
   private async reloadRules(): Promise<void> {
-    // A load that applied after this one started has newer rules in memory
-    // (a `refreshRules()` that finished first, for example), so this one's
-    // failure is no longer what the caller needs to know about.
-    const startedAfterSeq = this.rules.loadSeq;
+    // After a failed refresh the rules in memory are as good as the cached ones, and only the API
+    // can have the ones the caller asked for. With none in memory, cached rules beat no rules.
+    const skipCache = this.rules.refreshDue && this.rules.flags !== null;
 
-    try {
-      if (await this.loadRulesFromCache()) {
-        return;
-      }
-
-      await this.loadRulesFromApi();
-    } catch (error) {
-      const superseded = this.rules.appliedSeq > startedAfterSeq;
-
-      if (!superseded) {
-        this.rules.loadError = toError(error);
-      }
-
-      this.retryReloadSoon();
-      throw error;
+    if (!skipCache && (await this.loadRulesFromCache())) {
+      return;
     }
+
+    await this.loadRulesFromApi();
   }
 
   /**
    * Load rules from the cache. Returns false if there is nothing usable
-   * there, so the caller goes on to the API. A cache that can't be read
-   * (a storage error, say) counts as an empty one: the cache only saves an
-   * API request, so it must not stop the rules from loading.
+   * there, so the caller goes on to the API. A cache that can't be read (a
+   * storage error, say, or no answer in time) counts as an empty one: the
+   * cache only saves an API request, so it must not stop the rules from
+   * loading.
    */
   private async loadRulesFromCache(): Promise<boolean> {
-    const seq = ++this.rules.loadSeq;
     let cached: string | null;
 
     try {
-      cached = await this.cache.get(CACHE_KEY);
+      cached = await withTimeout('Cache read', CACHE_TIMEOUT_SECONDS, () =>
+        this.cache.get(CACHE_KEY)
+      );
     } catch (error) {
       this.logger.warn('Failed to read cached rules, loading them from the API', {
         error: toError(error).message,
@@ -406,12 +455,8 @@ export class FlagManager {
       const data = JSON.parse(cached);
 
       if (data && Array.isArray(data.flags)) {
-        // Rules that a newer load already replaced are dropped, and there is
-        // nothing left to load: the newer rules are in memory
-        if (this.useRules(data as RulesResponse, seq)) {
-          this.startTtl();
-        }
-
+        this.useRules(data as RulesResponse);
+        this.startTtl();
         return true;
       }
     } catch (error) {
@@ -427,18 +472,8 @@ export class FlagManager {
    * Make this file's rules the ones in memory. Assigns `flags`, `flagsByKey` and
    * `identifierMatcher` together so they can never fall out of sync: a salt is only
    * ever used with the flags it came with.
-   *
-   * `seq` is the number the load took when it started. Rules from a load that
-   * started before the one already applied are dropped, so a slow automatic
-   * reload can't overwrite what a `refreshRules()` loaded after it started,
-   * for the manager and all its copies. Returns whether the rules were applied.
    */
-  private useRules(file: RulesResponse, seq: number): boolean {
-    if (seq < this.rules.appliedSeq) {
-      this.logger.debug('Ignoring rules from a load that a newer one replaced');
-      return false;
-    }
-
+  private useRules(file: RulesResponse): void {
     const parsed = this.parseFlags(file.flags);
     const matcher = identifierMatcher(file.identifier_hash);
 
@@ -452,12 +487,11 @@ export class FlagManager {
       );
     }
 
-    this.rules.appliedSeq = seq;
     this.rules.loadError = null;
+    this.rules.refreshDue = false;
     this.rules.flags = parsed.flags;
     this.rules.flagsByKey = parsed.flagsByKey;
     this.rules.identifierMatcher = matcher;
-    return true;
   }
 
   /**
@@ -468,26 +502,6 @@ export class FlagManager {
    */
   private startTtl(): void {
     this.rules.expireAt = Date.now() + this.cacheTtl * 1000;
-  }
-
-  /**
-   * Drop the rules in memory so every lookup falls through to the caller's
-   * defaults. Loads that started before this are dropped when they finish,
-   * so they can't bring the discarded rules back.
-   */
-  private discardRules(): void {
-    this.rules.appliedSeq = ++this.rules.loadSeq;
-    this.rules.flags = null;
-    this.rules.flagsByKey = null;
-    this.rules.identifierMatcher = rawIdentifiers;
-  }
-
-  /**
-   * After a failed load, keep what is in memory for a short while rather
-   * than trying again on the very next evaluation.
-   */
-  private retryReloadSoon(): void {
-    this.rules.expireAt = Date.now() + Math.min(RELOAD_RETRY_SECONDS, this.cacheTtl) * 1000;
   }
 
   /**
@@ -543,47 +557,32 @@ export class FlagManager {
 
   /**
    * Load rules from the API and cache them. If the fetch fails, the rules in
-   * memory are left as they were and the caller decides what that means.
+   * memory are left as they were.
    */
   private async loadRulesFromApi(): Promise<void> {
     this.logger.info('Fetching rules from API');
 
+    const response = await this.apiClient.getRules();
+    this.useRules(response);
+
+    // Cache the response. The rules are already in hand, so a cache that
+    // can't be written to is not a failed load: the next reload just goes
+    // to the API again.
     try {
-      const seq = ++this.rules.loadSeq;
-      const response = await this.apiClient.getRules();
-
-      if (!this.useRules(response, seq)) {
-        // A newer load replaced these rules while they were in flight. Its
-        // rules are the ones to keep in memory and in the cache.
-        return;
-      }
-
-      // Cache the response. The rules are already in hand, so a cache that
-      // can't be written to is not a failed load: the next reload just goes
-      // to the API again.
-      try {
-        await this.cache.set(CACHE_KEY, JSON.stringify(response), this.cacheTtl);
-      } catch (error) {
-        this.logger.warn('Failed to cache rules', {
-          error: (error as Error).message,
-        });
-      }
-
-      // A newer load that applied while the cache was written starts its own TTL
-      if (this.rules.appliedSeq === seq) {
-        this.startTtl();
-      }
-
-      this.logger.info('Rules loaded and cached', {
-        count: this.rules.flags?.length,
-      });
+      await withTimeout('Cache write', CACHE_TIMEOUT_SECONDS, () =>
+        this.cache.set(CACHE_KEY, JSON.stringify(response), this.cacheTtl)
+      );
     } catch (error) {
-      this.logger.error('Failed to load rules from API', {
+      this.logger.warn('Failed to cache rules', {
         error: (error as Error).message,
       });
-
-      throw error;
     }
+
+    this.startTtl();
+
+    this.logger.info('Rules loaded and cached', {
+      count: this.rules.flags?.length,
+    });
   }
 
   /**

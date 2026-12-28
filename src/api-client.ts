@@ -3,6 +3,7 @@ import type { Context } from './context';
 import { FetchRulesError, InvalidRulesError } from './errors';
 import { version as SDK_VERSION } from '../package.json';
 import { SERVER_KEY_PREFIX } from './config';
+import { withTimeout } from './timeout';
 
 /**
  * Metadata response from the API containing CDN information
@@ -22,8 +23,16 @@ const CLIENT_AGENT = 'zenmanage-javascript';
 const NODE_SERVER_CLIENT_AGENT = 'zenmanage-javascript-node';
 const DEFAULT_API_ENDPOINT = 'https://api.zenmanage.com';
 const RULES_PATH = '/v1/flag-json';
-const MAX_RETRIES = 3;
+const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 100;
+/** How long each request for the rules may take, reading the body included. */
+const RULES_TIMEOUT_SECONDS = 10;
+const USAGE_TIMEOUT_SECONDS = 5;
+/**
+ * A bad key, a suspended account or a missing file. Asking again can't change the answer, so a
+ * rules load that gets one of these fails at once.
+ */
+const REJECTION_STATUSES: ReadonlySet<number> = new Set([401, 403, 404]);
 
 /**
  * Overrides for the X-ZEN-CLIENT-AGENT header, for packages that wrap this SDK and report
@@ -63,72 +72,73 @@ export class ApiClient {
   }
 
   /**
-   * Fetch rules from the API with retry logic
-   * First fetches metadata from the API, then fetches actual rules from CDN
+   * Fetch the rules: the API says where the rules file is, then the file is downloaded from the
+   * CDN. Each request times out after 10 seconds.
+   *
+   * A 401, 403 or 404 from either request fails at once. Any other failure gets 3 attempts.
+   *
+   * @throws FetchRulesError with the HTTP status of the last attempt, if a status is why it failed
    */
   async getRules(): Promise<RulesResponse> {
-    let lastError: Error | null = null;
-
-    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    for (let attempt = 1; ; attempt++) {
       try {
-        if (attempt > 0) {
-          const delay = RETRY_DELAY_MS * Math.pow(2, attempt - 1);
-          this.logger.debug(`Retrying after ${delay}ms (attempt ${attempt + 1}/${MAX_RETRIES})`);
-          await this.delay(delay);
-        }
-
-        // Step 1: Fetch metadata from API to get CDN URL
-        this.logger.debug('Fetching rules metadata from API', {
-          endpoint: `${this.baseUrl}${RULES_PATH}`,
-          attempt: attempt + 1,
-        });
-
-        const cdnUrl = await this.getCdnRulesUrl();
-
-        // Step 2: Fetch actual rules from CDN
-        this.logger.debug('Fetching rules from CDN', { url: cdnUrl });
-
-        const rulesResponse = await this.fetch(cdnUrl, {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-          },
-        });
-
-        if (!rulesResponse.ok) {
-          throw new FetchRulesError(
-            `CDN request failed with status ${rulesResponse.status}`,
-            rulesResponse.status
-          );
-        }
-
-        const data = await rulesResponse.json();
-
-        if (!this.isValidRulesResponse(data)) {
-          throw new InvalidRulesError('Invalid response format from CDN');
-        }
-
-        this.logger.info('Successfully fetched rules from CDN', {
-          size: JSON.stringify(data).length,
-          flags: data.flags.length,
-        });
-
-        return data;
+        return await this.fetchRulesOnce(attempt);
       } catch (error) {
-        lastError = error as Error;
-        this.logger.warn(`Failed to fetch rules (attempt ${attempt + 1}/${MAX_RETRIES})`, {
-          error: (error as Error).message,
-        });
-      }
-    }
+        const { message } = error as Error;
+        const statusCode = error instanceof FetchRulesError ? error.statusCode : undefined;
+        const rejected = statusCode !== undefined && REJECTION_STATUSES.has(statusCode);
 
-    throw new FetchRulesError(
-      `Failed to fetch rules after ${MAX_RETRIES} attempts: ${lastError?.message}`
-    );
+        this.logger.warn(
+          rejected
+            ? 'Failed to fetch rules, not trying again'
+            : `Failed to fetch rules (attempt ${attempt}/${MAX_ATTEMPTS})`,
+          { error: message }
+        );
+
+        if (rejected || attempt === MAX_ATTEMPTS) {
+          const attempts = attempt === 1 ? '' : ` after ${attempt} attempts`;
+          throw new FetchRulesError(`Failed to fetch rules${attempts}: ${message}`, statusCode);
+        }
+      }
+
+      const delay = RETRY_DELAY_MS * Math.pow(2, attempt - 1);
+      this.logger.debug(`Retrying after ${delay}ms (attempt ${attempt + 1}/${MAX_ATTEMPTS})`);
+      await this.delay(delay);
+    }
   }
 
   /**
-   * Report flag usage to the API
+   * One attempt at both requests.
+   */
+  private async fetchRulesOnce(attempt: number): Promise<RulesResponse> {
+    // Step 1: Fetch metadata from API to get CDN URL
+    this.logger.debug('Fetching rules metadata from API', {
+      endpoint: `${this.baseUrl}${RULES_PATH}`,
+      attempt,
+    });
+
+    const cdnUrl = await this.getCdnRulesUrl();
+
+    // Step 2: Fetch actual rules from CDN
+    this.logger.debug('Fetching rules from CDN', { url: cdnUrl });
+
+    const data = await this.fetchJson('CDN request', cdnUrl, { Accept: 'application/json' });
+
+    if (!this.isValidRulesResponse(data)) {
+      throw new InvalidRulesError('Invalid response format from CDN');
+    }
+
+    this.logger.info('Successfully fetched rules from CDN', {
+      size: JSON.stringify(data).length,
+      flags: data.flags.length,
+    });
+
+    return data;
+  }
+
+  /**
+   * Report flag usage to the API. Returns once the report is on its way. A report that fails, or
+   * gets no full answer within 5 seconds, is dropped.
    */
   async reportUsage(key: string, context?: Context, defaultValue?: FlagValue): Promise<void> {
     this.logger.debug(`reportUsage called for flag: ${key}`, {
@@ -160,10 +170,14 @@ export class ApiClient {
       this.logger.debug(`Sending reportUsage request to ${url}`, { method: 'POST' });
 
       // Fire and forget - don't wait for response
-      this.fetch(url, {
-        method: 'POST',
-        headers,
-      }).catch((error) => {
+      this.request(
+        'Usage report',
+        url,
+        { method: 'POST', headers },
+        USAGE_TIMEOUT_SECONDS,
+        // Read to its end, so the connection is free again and a body that stalls times out too
+        (response) => response.text()
+      ).catch((error) => {
         this.logger.debug('Failed to report usage', { error: error.message });
       });
     } catch (error) {
@@ -185,20 +199,11 @@ export class ApiClient {
    * Get the CDN URL for rules from the API metadata endpoint
    */
   private async getCdnRulesUrl(): Promise<string> {
-    const url = `${this.baseUrl}${RULES_PATH}`;
-    const response = await this.fetch(url, {
-      method: 'GET',
-      headers: this.headers,
-    });
-
-    if (!response.ok) {
-      throw new FetchRulesError(
-        `API metadata request failed with status ${response.status}`,
-        response.status
-      );
-    }
-
-    const metadata = await response.json();
+    const metadata = await this.fetchJson(
+      'API metadata request',
+      `${this.baseUrl}${RULES_PATH}`,
+      this.headers
+    );
 
     if (!this.isValidMetadataResponse(metadata)) {
       throw new InvalidRulesError('API response missing cdn or path fields');
@@ -255,6 +260,76 @@ export class ApiClient {
     }
 
     return true;
+  }
+
+  /**
+   * GET a JSON document. `name` is what the request is called in errors.
+   */
+  private fetchJson(name: string, url: string, headers: Record<string, string>): Promise<unknown> {
+    return this.request(
+      name,
+      url,
+      { method: 'GET', headers },
+      RULES_TIMEOUT_SECONDS,
+      async (response) => {
+        if (!response.ok) {
+          throw new FetchRulesError(
+            `${name} failed with status ${response.status}`,
+            response.status
+          );
+        }
+
+        return response.json();
+      }
+    );
+  }
+
+  /**
+   * Make a request and read its response with `read`, both within one timeout.
+   *
+   * `withTimeout()` stops waiting whether or not the signal is heeded, so the timeout also holds
+   * with a `fetch` that ignores it. `AbortSignal.timeout()` would be shorter, but React Native
+   * doesn't have it.
+   */
+  private request<T>(
+    name: string,
+    url: string,
+    options: RequestInit,
+    timeoutSeconds: number,
+    read: (response: Response) => Promise<T>
+  ): Promise<T> {
+    const controller = new AbortController();
+
+    return withTimeout(
+      name,
+      timeoutSeconds,
+      async () => read(await this.fetchWithSignal(url, options, controller.signal)),
+      () => {
+        controller.abort();
+      }
+    );
+  }
+
+  /**
+   * Fetch with a signal, or without one if `fetch` refuses it. A test tool that runs in jsdom or
+   * happy-dom can have that library's `AbortController` next to Node's `fetch`, which takes only
+   * Node's own. It says so before it sends anything, so without this every request would fail.
+   */
+  private async fetchWithSignal(
+    url: string,
+    options: RequestInit,
+    signal: AbortSignal
+  ): Promise<Response> {
+    try {
+      return await this.fetch(url, { ...options, signal });
+    } catch (error) {
+      // There is no error type for this, but every `fetch` names the option in its message
+      if (signal.aborted || !String(error).includes('signal')) {
+        throw error;
+      }
+
+      return this.fetch(url, options);
+    }
   }
 
   /**

@@ -26,7 +26,14 @@ export class EvaluationError extends ZenmanageError {
   }
 }
 
+/**
+ * The rules couldn't be loaded. `refreshRules()` throws it and `getLoadError()` returns it.
+ */
 export class FetchRulesError extends ZenmanageError {
+  /**
+   * @param statusCode The HTTP status the last attempt failed with. Not set when it failed for
+   *   another reason, such as a network error, a timeout or a response that can't be read.
+   */
   constructor(
     message: string,
     public readonly statusCode?: number
