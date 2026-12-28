@@ -275,11 +275,26 @@ describe('FlagManager with a cache that never answers', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('leaves no timer behind when the cache answers', async () => {
-    const { manager } = createManager(createApi(), createCache({}));
+  it.each([
+    ['answers', {}],
+    ['rejects', { get: vi.fn(async () => Promise.reject(new Error('storage down'))) }],
+    [
+      'throws synchronously',
+      {
+        get: vi.fn(() => {
+          throw new Error('storage unavailable');
+        }),
+      },
+    ],
+    // As a cache written in JavaScript can
+    ['answers without a promise', { get: vi.fn(() => null), set: vi.fn(() => undefined) }],
+  ])('leaves no timer behind when the cache %s', async (_title, overrides) => {
+    const cache = createCache(overrides as unknown as Partial<Cache>);
+    const { manager, logger } = createManager(createApi(), cache);
 
-    await manager.all();
+    await expect(manager.all()).resolves.toHaveLength(1);
 
     expect(vi.getTimerCount()).toBe(0);
+    expect(logger.warn).not.toHaveBeenCalledWith('Failed to cache rules', expect.anything());
   });
 });
