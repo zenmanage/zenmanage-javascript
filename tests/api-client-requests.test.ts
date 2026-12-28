@@ -207,7 +207,7 @@ describe('Timeout of a usage report', () => {
 });
 
 describe('Where fetch refuses the signal of the global AbortController', () => {
-  // jsdom brings its own AbortController, and under several test tools `fetch` stays Node's
+  // jsdom and happy-dom bring their own, and with several test tools `fetch` stays Node's
   class ForeignAbortController {
     signal = { aborted: false };
     abort() {
@@ -235,17 +235,44 @@ describe('Where fetch refuses the signal of the global AbortController', () => {
     await client.reportUsage('a');
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(requests.map((request) => request.signal)).toEqual([undefined, undefined, undefined]);
+    // Each is refused with the signal, before it is sent, and then made without it
+    expect(requests.map(({ to, signal }) => [to, signal !== undefined])).toEqual([
+      ['api', true],
+      ['api', false],
+      ['cdn', true],
+      ['cdn', false],
+      ['api', true],
+      ['api', false],
+    ]);
     expect(logger.debug).not.toHaveBeenCalledWith('Failed to report usage', expect.anything());
   });
 
   it('still stops waiting after 10 seconds', async () => {
-    const { count } = stubFetch({ api: stalled });
+    const { requests } = stubFetch({ api: asNode(stalled) });
 
     const error = await failedLoad();
 
-    expect(count('api')).toBe(3);
+    expect(requests.filter(({ signal }) => signal === undefined)).toHaveLength(3);
     expect(error.message).toContain('timed out after 10 seconds');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('A request that its timeout aborted', () => {
+  it('is not made again without a signal', async () => {
+    // What Chrome says, which has the word that a refused signal is known by
+    const { requests } = stubFetch({
+      api: (options) =>
+        new Promise((_, reject) => {
+          options.signal?.addEventListener('abort', () =>
+            reject(new DOMException('signal is aborted without reason', 'AbortError'))
+          );
+        }),
+    });
+
+    await failedLoad();
+
+    expect(requests).toHaveLength(3);
   });
 });
 

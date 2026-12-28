@@ -298,31 +298,35 @@ export class ApiClient {
     timeoutSeconds: number,
     read: (response: Response) => Promise<T>
   ): Promise<T> {
-    const controller = this.createAbortController(url);
+    const controller = new AbortController();
 
     return withTimeout(
       name,
       timeoutSeconds,
-      async () =>
-        read(
-          await this.fetch(url, controller ? { ...options, signal: controller.signal } : options)
-        ),
-      () => controller?.abort()
+      async () => read(await this.fetchWithSignal(url, options, controller.signal)),
+      () => controller.abort()
     );
   }
 
   /**
-   * An `AbortController` whose signal `fetch` takes, or null if there is none. A test tool that
-   * runs in jsdom can have jsdom's `AbortController` next to Node's `fetch`, which refuses that
-   * signal, so every request would fail. `Request` refuses it too, without sending anything.
+   * Fetch with a signal, or without one if `fetch` refuses it. A test tool that runs in jsdom or
+   * happy-dom can have that library's `AbortController` next to Node's `fetch`, which takes only
+   * Node's own. It says so before it sends anything, so without this every request would fail.
    */
-  private createAbortController(url: string): AbortController | null {
+  private async fetchWithSignal(
+    url: string,
+    options: RequestInit,
+    signal: AbortSignal
+  ): Promise<Response> {
     try {
-      const controller = new AbortController();
-      void new Request(url, { signal: controller.signal });
-      return controller;
-    } catch {
-      return null;
+      return await this.fetch(url, { ...options, signal });
+    } catch (error) {
+      // There is no error type for this, but every `fetch` names the option in its message
+      if (signal.aborted || !String(error).includes('signal')) {
+        throw error;
+      }
+
+      return this.fetch(url, options);
     }
   }
 
