@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-28
+
 ### Added
 
 - `FetchRulesError.statusCode` is now set on the error that `refreshRules()` throws and `getLoadError()` returns: the HTTP status the last attempt failed with, from the API or the CDN. It stays `undefined` when there was no such status, as with a network error or a timeout. Before, it was always `undefined` there. (ZEN-1761)
