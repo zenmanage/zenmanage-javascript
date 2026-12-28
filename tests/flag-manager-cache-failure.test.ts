@@ -4,7 +4,7 @@ import { RuleEngine } from '../src/rule-engine';
 import { DefaultsCollection } from '../src/defaults-collection';
 import type { ApiClient } from '../src/api-client';
 import type { Cache } from '../src/cache';
-import { createMockLogger, buildFlag } from './test-utils';
+import { createMockLogger, buildFlag, buildStringFlag } from './test-utils';
 
 /**
  * The cache only saves an API request. A cache that can't be read counts as
@@ -163,22 +163,8 @@ describe('FlagManager with a cache that fails', () => {
   });
 });
 
-describe('FlagManager when a refresh overlaps a cache read that then fails', () => {
-  function stringFlag(value: string) {
-    return buildFlag({
-      key: 'a',
-      type: 'string',
-      target: {
-        version: 'tar_test',
-        expired_at: null,
-        published_at: '2026-02-20T00:00:00+00:00',
-        scheduled_at: null,
-        value: { version: 'val_test', value: { string: value } },
-      },
-    });
-  }
-
-  it('keeps the rules of the later API request, which are the newest', async () => {
+describe('FlagManager when a refresh is called during a cache read that then fails', () => {
+  it('ends with the rules of the refresh, which asks the API after the reload did', async () => {
     let rejectRead!: (error: Error) => void;
     const cache = createCache({
       get: vi.fn(
@@ -188,27 +174,25 @@ describe('FlagManager when a refresh overlaps a cache read that then fails', () 
           })
       ),
     });
-    const served = ['from-refresh', 'from-reload'];
+    const served = ['from-reload', 'from-refresh'];
     const apiClient = {
       getRules: vi.fn(async () => ({
         version: '2026-02-24',
-        flags: [stringFlag(served.shift()!)],
+        flags: [buildStringFlag('a', served.shift()!)],
       })),
       reportUsage: vi.fn(async () => {}),
     } as unknown as ApiClient;
     const { manager } = createManager(apiClient, cache);
 
-    const reload = manager.all();
+    const reload = manager.single('a');
     await vi.waitFor(() => expect(cache.get).toHaveBeenCalledTimes(1));
-    await manager.refreshRules();
-    expect((await manager.single('a')).getValue()).toBe('from-refresh');
-
+    const refreshing = manager.refreshRules();
     rejectRead(new Error('storage down'));
-    await reload;
 
-    // The reload asked the API after the refresh did, so its answer is the newer one
+    expect((await reload).getValue()).toBe('from-reload');
+    await refreshing;
     expect(apiClient.getRules).toHaveBeenCalledTimes(2);
-    expect((await manager.single('a')).getValue()).toBe('from-reload');
+    expect((await manager.single('a')).getValue()).toBe('from-refresh');
     expect(manager.getLoadError()).toBeNull();
   });
 });

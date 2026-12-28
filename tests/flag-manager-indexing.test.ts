@@ -6,6 +6,7 @@ import {
   createCacheWithFlags,
   createMockApiClient,
   buildFlag,
+  buildStringFlag,
 } from './test-utils';
 
 /**
@@ -91,31 +92,20 @@ describe('FlagManager flag-key indexing', () => {
     expect(allFlags.map((f) => f.getKey())).toEqual(['dup-flag', 'dup-flag', 'unique-flag']);
   });
 
-  it('clears the stale index on a failed refresh so single() cannot see old flags', async () => {
-    const goodFlag = buildFlag({
-      key: 'stale-flag',
-      type: 'string',
-      target: {
-        version: 'tar_test',
-        expired_at: null,
-        published_at: '2026-02-20T00:00:00+00:00',
-        scheduled_at: null,
-        value: { version: 'val_test', value: { string: 'default' } },
-      },
-    });
-    const cache = createCacheWithFlags([goodFlag]);
+  it('keeps the index on a failed refresh, as it keeps the flags', async () => {
+    const cache = createCacheWithFlags([buildStringFlag('kept-flag', 'live')]);
     const apiClient = createMockApiClient();
     apiClient.getRules = vi.fn(async () => {
       throw new Error('network error');
     });
     const manager = new FlagManager(apiClient, cache, new RuleEngine(), 3600, createMockLogger());
 
-    // Load succeeds from cache first, indexing 'stale-flag'.
-    const flag = await manager.single('stale-flag');
-    expect(flag.asString()).toBe('default');
+    // Load succeeds from cache first, indexing 'kept-flag'.
+    expect((await manager.single('kept-flag')).asString()).toBe('live');
 
-    // A forced refresh that fails must not leave the old index queryable.
     await expect(manager.refreshRules()).rejects.toThrow('network error');
-    await expect(manager.single('stale-flag')).rejects.toThrow('Flag not found: stale-flag');
+
+    expect((await manager.single('kept-flag')).asString()).toBe('live');
+    expect((await manager.all()).map((flag) => flag.getKey())).toEqual(['kept-flag']);
   });
 });

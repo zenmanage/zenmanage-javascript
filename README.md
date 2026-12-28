@@ -484,19 +484,43 @@ Rules are re-read automatically once `cacheTtl` has passed, so a long-running se
 await zenmanage.flags().refreshRules();
 ```
 
-If the API can't be reached when the TTL runs out, the SDK keeps serving the rules it already has and tries again after 30 seconds.
+A refresh that fails throws a `FetchRulesError`, and the SDK keeps serving the rules it had. The error's `statusCode` is the HTTP status, if there was one.
 
-`all()` and `single()` don't throw because the rules can't be loaded. `all()` returns a flag for each default in your `DefaultsCollection` (none if you have no collection), and `single()` returns the default you gave it (or throws "Flag not found" if you gave none). To tell a failed load from one that worked, read `getLoadError()` after the call. It returns the error from the last failed load, and `null` once a load has succeeded. If a reload fails while the SDK still has rules from an earlier load, it keeps serving those rules and `getLoadError()` returns the error.
+```typescript
+import { FetchRulesError } from '@zenmanage/sdk';
+
+try {
+  await zenmanage.flags().refreshRules();
+} catch (error) {
+  if (error instanceof FetchRulesError) {
+    console.warn('Still serving the old rules:', error.message, error.statusCode);
+  }
+}
+```
+
+The SDK makes one rules load at a time. If you call `refreshRules()` while another load is running, the refresh starts when that load ends, and other refreshes called in the meantime share it. So the rules you get were always requested after your call.
+
+`withContext()` and `withDefaults()` return a copy with its own context and defaults, and the copy shares the rules with the manager it came from. Making a copy for every request is cheap: the rules are parsed once per cache lifetime, not once per copy. `refreshRules()` on any of them refreshes all of them.
+
+### When the Rules Can't Be Loaded
+
+Loading the rules takes two requests: one to the API and one to the CDN. Each times out after 10 seconds. A 401, 403 or 404 fails the load at once, because asking again can't change the answer. Any other failure, such as a 429, a 5xx, a network error or a timeout, gets 3 attempts.
+
+After a failed load:
+
+- The SDK keeps serving the rules it already has. If it has none, it serves your defaults.
+- It tries again after 30 seconds, or after `cacheTtl` if that is shorter. Evaluations until then don't ask for the rules. `refreshRules()` doesn't wait, and one that fails starts the 30 seconds again.
+- It logs one warning that says why the load failed and what is served instead, however many evaluations were waiting for it. Each attempt logs its own.
+
+`all()` and `single()` don't throw because the rules can't be loaded. With no rules, `all()` returns a flag for each default in your `DefaultsCollection` (none if you have no collection), and `single()` returns the default you gave it (or throws "Flag not found" if you gave none). To tell a failed load from one that worked, read `getLoadError()` after the call. It returns the error from the last failed load, and `null` once a load has succeeded. It returns the error even when the SDK still has rules from an earlier load to serve.
 
 ```typescript
 const flags = await zenmanage.flags().all();
 const loadError = zenmanage.flags().getLoadError();
 if (loadError) {
-  console.warn('Serving defaults:', loadError.message);
+  console.warn('Serving the last rules or your defaults:', loadError.message);
 }
 ```
-
-`withContext()` and `withDefaults()` return a copy with its own context and defaults, and the copy shares the rules with the manager it came from. Making a copy for every request is cheap: the rules are parsed once per cache lifetime, not once per copy. `refreshRules()` on any of them refreshes all of them.
 
 ### Manual Usage Reporting
 
@@ -506,6 +530,8 @@ const context = Context.single('user', 'user-123');
 // Report that a flag was evaluated
 await zenmanage.flags().reportUsage('feature-flag', context);
 ```
+
+Usage reports, manual or automatic, never delay or fail an evaluation. A report that gets no answer within 5 seconds is dropped.
 
 ## TypeScript Support
 
@@ -571,7 +597,7 @@ const zenmanage = new Zenmanage(
 ## Error Handling
 
 ```typescript
-import { EvaluationError, FetchRulesError } from '@zenmanage/sdk';
+import { EvaluationError } from '@zenmanage/sdk';
 
 try {
   const flag = await zenmanage.flags().single('unknown-flag');
@@ -579,9 +605,6 @@ try {
   if (error instanceof EvaluationError) {
     // Flag not found
     console.error('Flag not found:', error.message);
-  } else if (error instanceof FetchRulesError) {
-    // API error
-    console.error('Failed to fetch rules:', error.message);
   }
 }
 
@@ -589,6 +612,8 @@ try {
 const flag = await zenmanage.flags().single('unknown-flag', false);
 console.log(flag.isEnabled()); // false
 ```
+
+`refreshRules()` is the only call that throws a `FetchRulesError`. See [When the Rules Can't Be Loaded](#when-the-rules-cant-be-loaded).
 
 ## Testing
 
@@ -727,7 +752,7 @@ Manages flag evaluation.
 - `all()`: Get all flags. If the rules can't be loaded, the defaults from `withDefaults()`
 - `withContext(context)`: Create new manager with context (shares the rules with this manager)
 - `withDefaults(defaults)`: Create new manager with defaults (shares the rules with this manager)
-- `refreshRules()`: Force refresh rules from API, for this manager and every copy of it
+- `refreshRules()`: Force refresh rules from API, for this manager and every copy of it. Throws a `FetchRulesError` and keeps the old rules if it fails
 - `getLoadError()`: The error from the last failed rules load, or `null`. `all()` and `single()` don't throw when the rules can't be loaded, so read this to tell a failed load from one that worked
 - `reportUsage(key, context?)`: Manually report flag usage
 

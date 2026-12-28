@@ -7,10 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `FetchRulesError.statusCode` is now set on the error that `refreshRules()` throws and `getLoadError()` returns: the HTTP status the last attempt failed with, from the API or the CDN. It stays `undefined` when there was no such status, as with a network error or a timeout. Before, it was always `undefined` there. (ZEN-1761)
+
+### Changed
+
+- **A failed `refreshRules()` keeps the rules the SDK already has**, for the manager and all its copies. It still throws the error, and `getLoadError()` still returns it. Before, it dropped the rules, so every flag fell back to its default. If your code relied on a failed refresh to switch flags to their defaults, catch the error and handle that yourself. The SDK tries again 30 seconds after the failed refresh (or after `cacheTtl`, if that is shorter), and that attempt asks the API instead of taking the old rules from the cache. (ZEN-1761)
+- Each request for the rules now times out after 10 seconds, and each usage report after 5. The limit includes reading the body. Before, there was no limit, so an API that accepted the request and never answered left `single()`, `all()` and `refreshRules()` waiting. A rules load that times out is tried 3 times, like other network errors, so it can take about 30 seconds to fail. (ZEN-1761)
+- A 401, 403 or 404, from the API or the CDN, now fails a rules load at once instead of after 3 attempts. Other failures still get 3 attempts. The error's message no longer says "after 3 attempts" when there was only one. (ZEN-1761)
+- A manager and its copies now run one rules load at a time. A `refreshRules()` called during another load starts when that load ends, and refreshes called in the meantime share it, so each caller gets rules that were requested after their call. Evaluations with no rules in memory, or with expired ones, wait for a refresh that is running instead of starting a load beside it. (ZEN-1761)
+- A failed rules load now logs one warning, which says why it failed and whether the SDK serves the rules it has or your defaults. Before, every evaluation that waited for the load logged its own, next to a "Failed to load rules from API" entry at error level. That entry is gone, so if you alert on it, use the warning that starts with "Failed to load rules" instead. The warnings about single attempts stay. (ZEN-1761)
+
 ### Fixed
 
-- `all()` now serves your defaults when the rules can't be loaded, as `single()` does. It returns a flag for each entry of the `DefaultsCollection` you gave `withDefaults()`, with the type and value `single()` serves for that key, or an empty list if you gave none. The same goes after a `refreshRules()` that fails, because it drops the rules. Before, `all()` returned an empty list even with a collection. Nothing changes while the SDK has rules, from this load or an earlier one: `all()` lists only the flags they hold, and rules with no flags still give an empty list. If your code took an empty list to mean that the load failed, read `getLoadError()` instead. (ZEN-2547)
-- A `refreshRules()` that works is no longer ignored when the first load fails while it runs. Before, the SDK dropped the rules it had just fetched and served defaults until the next attempt, up to 30 seconds later. (ZEN-2547)
+- `all()` now serves your defaults when the rules can't be loaded, as `single()` does. It returns a flag for each entry of the `DefaultsCollection` you gave `withDefaults()`, with the type and value `single()` serves for that key, or an empty list if you gave none. Before, `all()` returned an empty list even with a collection. Nothing changes while the SDK has rules, from this load or an earlier one: `all()` lists only the flags they hold, and rules with no flags still give an empty list. If your code took an empty list to mean that the load failed, read `getLoadError()` instead. (ZEN-2547)
+- A `refreshRules()` called while the first load is running is no longer ignored when that load then fails. Before, the SDK dropped the rules it had just fetched and served defaults until the next attempt, up to 30 seconds later. (ZEN-2547)
 
 ## [5.3.2] - 2026-12-27
 

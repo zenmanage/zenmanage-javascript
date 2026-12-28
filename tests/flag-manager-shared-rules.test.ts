@@ -6,8 +6,7 @@ import { Context, Attribute } from '../src/context';
 import { DefaultsCollection } from '../src/defaults-collection';
 import type { ApiClient } from '../src/api-client';
 import type { Cache } from '../src/cache';
-import type { FlagData } from '../src/types';
-import { createMockLogger, createCacheWithFlags, buildFlag } from './test-utils';
+import { createMockLogger, createCacheWithFlags, buildStringFlag } from './test-utils';
 
 /**
  * withContext() and withDefaults() copy a manager, and a server makes one copy
@@ -19,21 +18,6 @@ import { createMockLogger, createCacheWithFlags, buildFlag } from './test-utils'
 const TTL_SECONDS = 60;
 const RETRY_SECONDS = 30;
 
-function stringFlag(key: string, value: string, rules: FlagData['rules'] = []): FlagData {
-  return buildFlag({
-    key,
-    type: 'string',
-    target: {
-      version: 'tar_test',
-      expired_at: null,
-      published_at: '2026-02-20T00:00:00+00:00',
-      scheduled_at: null,
-      value: { version: 'val_test', value: { string: value } },
-    },
-    rules,
-  });
-}
-
 function createApi(initial: string) {
   const served = { value: initial, failing: false };
   const apiClient = {
@@ -42,7 +26,7 @@ function createApi(initial: string) {
         throw new Error('network error');
       }
 
-      return { version: '2026-02-24', flags: [stringFlag('a', served.value)] };
+      return { version: '2026-02-24', flags: [buildStringFlag('a', served.value)] };
     }),
     reportUsage: vi.fn(async () => {}),
   } as unknown as ApiClient;
@@ -88,7 +72,7 @@ describe('FlagManager copies share the rules', () => {
 
   describe('reading and parsing the rules', () => {
     it('reads the cache once for copies made before the rules were loaded', async () => {
-      const cache = createCacheWithFlags([stringFlag('a', 'v1')]);
+      const cache = createCacheWithFlags([buildStringFlag('a', 'v1')]);
       const apiClient = createApi('unused').apiClient;
       const manager = createManager(apiClient, cache);
       const parse = vi.spyOn(JSON, 'parse');
@@ -105,7 +89,7 @@ describe('FlagManager copies share the rules', () => {
     });
 
     it('shares the rules between a copy of a copy and the original', async () => {
-      const cache = createCacheWithFlags([stringFlag('a', 'v1')]);
+      const cache = createCacheWithFlags([buildStringFlag('a', 'v1')]);
       const manager = createManager(createApi('unused').apiClient, cache);
 
       const copy = manager
@@ -118,7 +102,7 @@ describe('FlagManager copies share the rules', () => {
     });
 
     it('does not read the cache again for a copy made after the original loaded', async () => {
-      const cache = createCacheWithFlags([stringFlag('a', 'v1')]);
+      const cache = createCacheWithFlags([buildStringFlag('a', 'v1')]);
       const manager = createManager(createApi('unused').apiClient, cache);
       await manager.single('a');
 
@@ -135,7 +119,7 @@ describe('FlagManager copies share the rules', () => {
         clauses: [{ attribute: 'country', operator: 'equal', value: 'US' }],
         value: { value: { string: 'us-value' } },
       };
-      const cache = createCacheWithFlags([stringFlag('a', 'base', [rule])]);
+      const cache = createCacheWithFlags([buildStringFlag('a', 'base', [rule])]);
       const manager = createManager(createApi('unused').apiClient, cache);
 
       const us = Context.single('user', 'u1');
@@ -153,7 +137,7 @@ describe('FlagManager copies share the rules', () => {
     });
 
     it('keeps one copy’s defaults out of another', async () => {
-      const cache = createCacheWithFlags([stringFlag('a', 'v1')]);
+      const cache = createCacheWithFlags([buildStringFlag('a', 'v1')]);
       const manager = createManager(createApi('unused').apiClient, cache);
 
       const first = manager.withDefaults(DefaultsCollection.fromObject({ missing: 'first' }));
@@ -165,7 +149,7 @@ describe('FlagManager copies share the rules', () => {
     });
 
     it('does not let evaluating one copy change what another sees', async () => {
-      const cache = createCacheWithFlags([stringFlag('a', 'base')]);
+      const cache = createCacheWithFlags([buildStringFlag('a', 'base')]);
       const manager = createManager(createApi('unused').apiClient, cache);
       const first = manager.withContext(Context.single('user', 'one'));
       const second = manager.withContext(Context.single('user', 'two'));
@@ -291,89 +275,6 @@ describe('FlagManager copies share the rules', () => {
     });
   });
 
-  describe('a reload that finishes after a refresh', () => {
-    /** An API whose reads wait until the test lets them answer, oldest first. */
-    function createDeferredApi() {
-      const pending: Array<{
-        resolve: (value: string) => void;
-        reject: (error: Error) => void;
-      }> = [];
-      const apiClient = {
-        getRules: vi.fn(
-          () =>
-            new Promise((resolve, reject) => {
-              pending.push({
-                resolve: (value: string) =>
-                  resolve({ version: '2026-02-24', flags: [stringFlag('a', value)] }),
-                reject,
-              });
-            })
-        ),
-        reportUsage: vi.fn(async () => {}),
-      } as unknown as ApiClient;
-
-      return { pending, apiClient };
-    }
-
-    it('does not overwrite the rules the refresh loaded, for any copy', async () => {
-      const { pending, apiClient } = createDeferredApi();
-      const manager = createManager(apiClient);
-      const copy = manager.withContext(Context.single('user', 'one'));
-
-      const first = copy.single('a');
-      await vi.waitFor(() => expect(pending).toHaveLength(1));
-      advance(TTL_SECONDS + 1);
-
-      // Rules expire while the first load is slow, and a refresh starts after it
-      const refreshing = manager.refreshRules();
-      await vi.waitFor(() => expect(pending).toHaveLength(2));
-      pending[1].resolve('newer');
-      await refreshing;
-
-      pending[0].resolve('older');
-      await first;
-
-      expect((await manager.single('a')).asString()).toBe('newer');
-      expect((await copy.single('a')).asString()).toBe('newer');
-    });
-
-    it('does not put the older rules in the cache', async () => {
-      const { pending, apiClient } = createDeferredApi();
-      const cache = new InMemoryCache();
-      const manager = createManager(apiClient, cache);
-
-      const first = manager.single('a');
-      await vi.waitFor(() => expect(pending).toHaveLength(1));
-      const refreshing = manager.refreshRules();
-      await vi.waitFor(() => expect(pending).toHaveLength(2));
-      pending[1].resolve('newer');
-      await refreshing;
-      pending[0].resolve('older');
-      await first;
-
-      const cached = JSON.parse((await cache.get('zenmanage_rules_v2')) as string);
-      expect(cached.flags[0].target.value.value.string).toBe('newer');
-    });
-
-    it('does not bring back rules a failed refresh dropped', async () => {
-      const { pending, apiClient } = createDeferredApi();
-      const manager = createManager(apiClient);
-      const copy = manager.withContext(Context.single('user', 'one'));
-
-      const first = copy.single('a', 'fallback');
-      await vi.waitFor(() => expect(pending).toHaveLength(1));
-      const refreshing = manager.refreshRules();
-      await vi.waitFor(() => expect(pending).toHaveLength(2));
-      pending[1].reject(new Error('network error'));
-      await expect(refreshing).rejects.toThrow('network error');
-
-      pending[0].resolve('older');
-      await first;
-
-      expect((await copy.single('a', 'fallback')).asString()).toBe('fallback');
-    });
-  });
-
   describe('refreshRules()', () => {
     it('on a copy, updates the manager it came from and its other copies', async () => {
       const { served, apiClient } = createApi('v1');
@@ -402,7 +303,7 @@ describe('FlagManager copies share the rules', () => {
       expect((await copy.single('a')).asString()).toBe('v2');
     });
 
-    it('that fails on a copy drops the rules for the manager and every copy', async () => {
+    it('that fails on a copy keeps the rules for the manager and every copy', async () => {
       const { served, apiClient } = createApi('v1');
       const manager = createManager(apiClient);
       const copy = manager.withContext(Context.single('user', 'one'));
@@ -412,8 +313,8 @@ describe('FlagManager copies share the rules', () => {
 
       await expect(copy.refreshRules()).rejects.toThrow('network error');
 
-      expect((await manager.single('a', 'fallback')).asString()).toBe('fallback');
-      expect((await other.single('a', 'fallback')).asString()).toBe('fallback');
+      expect((await manager.single('a', 'fallback')).asString()).toBe('v1');
+      expect((await other.single('a', 'fallback')).asString()).toBe('v1');
     });
   });
 });

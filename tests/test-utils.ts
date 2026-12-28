@@ -80,3 +80,22 @@ export function buildFlag(overrides: Partial<FlagData> = {}): FlagData {
     ...overrides,
   };
 }
+
+export function buildStringFlag(
+  key: string,
+  value: string,
+  rules: FlagData['rules'] = []
+): FlagData {
+  return buildFlag({
+    key,
+    type: 'string',
+    target: {
+      version: 'tar_test',
+      expired_at: null,
+      published_at: '2026-02-20T00:00:00+00:00',
+      scheduled_at: null,
+      value: { version: 'val_test', value: { string: value } },
+    },
+    rules,
+  });
+}

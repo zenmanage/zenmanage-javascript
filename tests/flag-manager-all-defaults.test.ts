@@ -286,8 +286,8 @@ describe('FlagManager.all() and the defaults collection', () => {
     });
   });
 
-  describe('after a failed refreshRules(), which drops the rules', () => {
-    it('serves what single() serves: the defaults, without asking the API again', async () => {
+  describe('after a failed refreshRules()', () => {
+    it('serves what single() serves: the rules it had, without asking the API again', async () => {
       const { state, apiClient, manager } = setup();
       const copy = manager.withDefaults(DefaultsCollection.fromObject({ live: true, extra: 'x' }));
       await copy.all();
@@ -295,16 +295,13 @@ describe('FlagManager.all() and the defaults collection', () => {
       state.failing = true;
       await expect(copy.refreshRules()).rejects.toThrow('API answered 500');
 
-      expect((await copy.all()).map(describeFlag)).toEqual([
-        ['live', 'boolean', true],
-        ['extra', 'string', 'x'],
-      ]);
-      expect((await copy.single('live')).getValue()).toBe(true);
-      expect(await manager.all()).toEqual([]);
+      expect((await copy.all()).map(describeFlag)).toEqual([['live', 'boolean', false]]);
+      expect((await copy.single('live')).getValue()).toBe(false);
+      expect(keysOf(await manager.all())).toEqual(['live']);
       expect(apiClient.getRules).toHaveBeenCalledTimes(2);
     });
 
-    it('serves them when the first load is a refreshRules()', async () => {
+    it('serves the defaults when the first load is a refreshRules()', async () => {
       const { apiClient, manager } = setupFailing();
       const copy = manager.withDefaults(DefaultsCollection.fromObject({ a: 1 }));
 
